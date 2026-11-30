@@ -162,6 +162,8 @@ A database copy (`pg_dump`) is a few GB and saves the hours of loading. If that 
 
 **`P1001: Can't reach database server`**: check `DATABASE_URL`, check that PostgreSQL is running, and check firewall / security group rules.
 
+**Searches answer 500 with `could not resize shared memory segment ... No space left on device` in the API log**: the database container's `/dev/shm` is full. Docker gives a container 64MB, and PostgreSQL uses it for the working memory of parallel queries, which several large searches at once can exhaust. The Compose file sets `shm_size: 256mb` on the database; if you run the container another way, give it at least that (`--shm-size=256m`), then restart it.
+
 **The first search after a quiet period is slow, or a client times out on a large batch** (heretix-management: `heretix-api batch search did not answer within ...`): the database is reading from disk. Raise `shared_buffers` (see [Memory](#memory)); a second run of the same search is fast because the data is then cached.
 
 **Migration errors on a development database**: `pnpm prisma migrate reset` drops and recreates it; then re-run `pnpm db:migrate`. Never run this against production.

@@ -5,6 +5,10 @@ services:
     # PostgreSQL's own default is 128MB, far less than one large search reads
     # (see docs/operations.md#memory). Takes effect when the container restarts.
     command: ["postgres", "-c", "shared_buffers=${POSTGRES_SHARED_BUFFERS:-1GB}"]
+    # Docker gives a container 64MB of /dev/shm, where PostgreSQL puts the working memory
+    # of parallel queries. Several large searches at once overflow it ("could not resize
+    # shared memory segment ... No space left on device") and answer 500.
+    shm_size: 256mb
     environment:
       POSTGRES_DB: heretix
       POSTGRES_USER: postgres
