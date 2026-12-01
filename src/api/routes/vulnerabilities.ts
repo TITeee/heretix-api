@@ -34,6 +34,7 @@ import {
   isBorrowedRedHatModuleBuild,
   matchesBorrowedModuleBuild,
   compareBorrowedModuleBuild,
+  keepsRedHatRebuild,
   matchesDpkgStyleVersion,
   matchesRpmStyleOsvVersion,
   matchesGoVersion,
@@ -283,7 +284,7 @@ async function searchOSV(
   const filteredRows = useDpkgRangeFallback
     ? rows.filter(r => matchesDpkgStyleVersion(r, matchVersion!))
     : useRpmRangeFallback
-      ? rows.filter(r => matchesRpmStyleOsvVersion(r, version!))
+      ? rows.filter(r => matchesRpmStyleOsvVersion(r, version!, isBorrowedRedHatModuleBuild(ecosystem, version)))
       : useGoRange
         ? rows.filter(r => (r.versionType === 'versions' ? r.affectedVersions.includes(version!) : matchesGoVersion(r, version!)))
         : rows;
@@ -866,12 +867,16 @@ async function searchAdvisoryRpm(
   version: string | undefined,
   vendor: string,
   moduleAware = false,
+  // Whether the query's module rebuild number is Red Hat's (AlmaLinux) and so compared (keepsRedHatRebuild()).
+  keepRebuild = false,
 ): Promise<VulnerabilityResult[]> {
   const approximate = version === undefined;
   const { unconditional, ranged } = await getRpmProductIndex(product, vendor);
 
-  const matchFn = moduleAware ? matchesBorrowedModuleBuild : matchesRpmVersionRange;
-  const order = moduleAware ? compareBorrowedModuleBuild : compareRpmVersions;
+  const matchFn = moduleAware
+    ? (r: RpmAdvisoryRow, v: string) => matchesBorrowedModuleBuild(r, v, keepRebuild)
+    : matchesRpmVersionRange;
+  const order = moduleAware ? (a: string, b: string) => compareBorrowedModuleBuild(a, b, keepRebuild) : compareRpmVersions;
   const matchedRanged = version ? ranged.filter(r => matchFn(r, version)) : ranged;
   return [...unconditional, ...matchedRanged].map(r => rpmRowToResult(r, approximate, version, order));
 }
@@ -1039,7 +1044,7 @@ async function searchAllVulnerabilities(
         isCatalog ? Promise.resolve([]) : searchOSV(packageName, version, versionInt, normalizedEcosystem, source),
         isDistro || isLanguage ? Promise.resolve([]) : searchNVD(packageName, version, versionInt, normalizedEcosystem),
         isCatalog ? Promise.resolve([]) : rpmVendor
-          ? searchAdvisoryRpm(packageName, version, rpmVendor, isModuleBuild)
+          ? searchAdvisoryRpm(packageName, version, rpmVendor, isModuleBuild, keepsRedHatRebuild(normalizedEcosystem))
           : (isDistro || isLanguage ? Promise.resolve([]) : searchAdvisory(packageName, version)),
         isDistro || isLanguage || isAdvisoryOnly ? Promise.resolve([]) : searchCna(packageName, version),
       ]);

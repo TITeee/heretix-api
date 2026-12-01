@@ -29,7 +29,7 @@
  */
 import 'dotenv/config';
 import { prisma, closeDb } from '../db/client.js';
-import { matchesRpmVersionRange, matchesBorrowedModuleBuild, moduleStreamTag } from '../utils/search-helpers.js';
+import { matchesRpmVersionRange, matchesBorrowedModuleBuild, moduleStreamTag, keepsRedHatRebuild } from '../utils/search-helpers.js';
 
 const MAJORS = ['8', '9', '10'];
 // Below this, something regressed -- the measured baseline (2026-11-26) is
@@ -119,7 +119,7 @@ async function checkDistro(ecosystemBase: 'AlmaLinux' | 'Rocky Linux'): Promise<
         if (!sameStreamRow) { row.moduleNoCoverage++; continue; }
 
         row.moduleCoveredPairs++;
-        const stillVulnerable = rh.some(x => matchesBorrowedModuleBuild(x, r.fixedVersion));
+        const stillVulnerable = rh.some(x => matchesBorrowedModuleBuild(x, r.fixedVersion, keepsRedHatRebuild(ecosystem)));
         if (stillVulnerable) {
           row.moduleDisagree++;
           if (row.disagreeSample.length < 8) {

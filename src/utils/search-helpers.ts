@@ -623,16 +623,64 @@ export function moduleStreamTag(evr: string | null | undefined): string | null {
 // republished) before any borrowed-module comparison. Never applied to a
 // native Red Hat/Oracle Linux query: those compare Red Hat's own numbers
 // against Red Hat's own rows, where the trailer IS meaningful.
-const MODULE_BUILD_TRAILER = /\.module[_+](el\d+(?:\.\d+)*)(?:\.[a-z])?\+\d+\+[0-9a-f]+$/i;
+//
+// A rebuild number after the hash (Red Hat's ".4", ".6") orders rebuilds of one
+// package, and in RHEL 8.10's module streams it is often the only part a security
+// fix changes. Whether it can be compared depends on who numbered it: AlmaLinux
+// carries Red Hat's over ("...module_el8.10.0+4110+4a319788.6" is Red Hat's .6,
+// "....1.alma" its .1), Rocky counts its own (httpd ".8" against Red Hat's ".13"),
+// and a vendor's own rows always share its numbering. `keepRebuild` keeps it; without
+// it the number is dropped with the trailer, which can miss a rebuild but never
+// invents one (measured 2026-12-01 with validate-almalinux-redhat: keeping it for
+// AlmaLinux agrees on 764 more fixes and on none fewer; keeping it for Rocky
+// disagrees on 72).
+const MODULE_BUILD_TRAILER = /\.module[_+](el\d+(?:\.\d+)*)(?:\.[a-z])?\+\d+\+[0-9a-f]+((?:\.\d+)*)(?:\.[a-z]+)?$/i;
 
-export function normalizeBorrowedModuleBuild(evr: string): string {
+export function normalizeBorrowedModuleBuild(evr: string, keepRebuild = false): string {
   const m = evr.match(MODULE_BUILD_TRAILER);
-  return m ? evr.slice(0, m.index) + `.module+${m[1]}` : evr;
+  if (!m) return evr;
+  return evr.slice(0, m.index) + `.module+${m[1]}${keepRebuild ? (m[2] ?? '') : ''}`;
+}
+
+/**
+ * Whether a borrowed Red Hat module build's rebuild number can be compared with the
+ * query's (see MODULE_BUILD_TRAILER's comment): AlmaLinux's carry Red Hat's, Rocky's do not.
+ */
+export function keepsRedHatRebuild(ecosystem: string | undefined): boolean {
+  return !!ecosystem && ecosystem.startsWith('AlmaLinux:');
+}
+
+/** Whether an EVR is a DNF module build ("...module+el8.10.0+...", "...module_el8.6.0+..."). */
+export function isModuleBuild(evr: string | null | undefined): boolean {
+  return !!evr && MODULE_BUILD_PATTERN.test(evr);
+}
+
+/**
+ * Whether a fix bound can apply to an installed build at all: a fix shipped as a module
+ * build is the fix for that module stream, and a package installed outside any module
+ * (no module tag in its release) is not updated by it. Enabling the stream would replace
+ * the package, which is a change of configuration, not a security update. Red Hat and
+ * AlmaLinux list a stream's packages under the plain package name (perl-Pod-Escapes in
+ * the perl:5.30 and 5.32 streams beside the non-modular perl 5.26), and their releases
+ * ("1.07-396.module+el8...") order above the non-modular one ("1.07-395.el8"), so without
+ * this every such advisory reads as an update the host is missing.
+ */
+export function moduleFixApplies(fix: string | null | undefined, installed: string): boolean {
+  return !isModuleBuild(fix) || !isPlainDistroBuild(installed);
+}
+
+// Only a build whose release shows the distribution ("-395.el8", "-5.2.el8_10") is known
+// to be installed outside any module; a bare version ("18.2", a package entered by hand)
+// says nothing either way and keeps the plain comparison.
+const DISTRO_RELEASE_PATTERN = /-[^-]*\.el\d/i;
+
+function isPlainDistroBuild(evr: string): boolean {
+  return DISTRO_RELEASE_PATTERN.test(evr) && !isModuleBuild(evr);
 }
 
 /** Like compareRpmVersions(), normalizing both sides' module-build trailer first (see above). */
-export function compareBorrowedModuleBuild(a: string, b: string): number {
-  return compareRpmVersions(normalizeBorrowedModuleBuild(a), normalizeBorrowedModuleBuild(b));
+export function compareBorrowedModuleBuild(a: string, b: string, keepRebuild = false): number {
+  return compareRpmVersions(normalizeBorrowedModuleBuild(a, keepRebuild), normalizeBorrowedModuleBuild(b, keepRebuild));
 }
 
 /**
@@ -650,12 +698,13 @@ export function compareBorrowedModuleBuild(a: string, b: string): number {
 export function matchesBorrowedModuleBuild(
   row: { versionStart: string | null; versionEnd: string | null; patchAvailable?: boolean | null },
   version: string,
+  keepRebuild = false,
 ): boolean {
   if (!row.versionEnd) return row.patchAvailable === false;
   if (moduleStreamTag(row.versionEnd) !== moduleStreamTag(version)) return false;
   return matchesRpmVersionRange(
-    { ...row, versionEnd: normalizeBorrowedModuleBuild(row.versionEnd) },
-    normalizeBorrowedModuleBuild(version),
+    { ...row, versionEnd: normalizeBorrowedModuleBuild(row.versionEnd, keepRebuild) },
+    normalizeBorrowedModuleBuild(version, keepRebuild),
   );
 }
 
@@ -743,15 +792,23 @@ export function matchesDpkgStyleVersion(
 export function matchesRpmStyleOsvVersion(
   row: { affectedVersions: string[]; introducedVersion: string | null; fixedVersion: string | null; lastAffectedVersion: string | null },
   version: string,
+  moduleAware = false,
 ): boolean {
   if (row.affectedVersions.includes(version)) return true;
 
   const hasRange = row.introducedVersion !== null || row.fixedVersion !== null || row.lastAffectedVersion !== null;
   if (!hasRange) return false;
+  // A module stream's fix does not reach a package installed outside any module (see moduleFixApplies()).
+  if (!moduleFixApplies(row.fixedVersion ?? row.lastAffectedVersion, version)) return false;
 
-  if (row.introducedVersion && compareRpmVersions(version, row.introducedVersion) < 0) return false;
-  if (row.fixedVersion && compareRpmVersions(version, row.fixedVersion) >= 0) return false;
-  if (row.lastAffectedVersion && compareRpmVersions(version, row.lastAffectedVersion) > 0) return false;
+  // AlmaLinux/Rocky module builds: the build counter and hash differ between builds of one
+  // stream's contexts, so they are dropped before comparing, as for the borrowed Red Hat
+  // rows (normalizeBorrowedModuleBuild()). The rebuild number is the vendor's own on both
+  // sides here, so it is kept.
+  const cmp = moduleAware ? (a: string, b: string) => compareBorrowedModuleBuild(a, b, true) : compareRpmVersions;
+  if (row.introducedVersion && cmp(version, row.introducedVersion) < 0) return false;
+  if (row.fixedVersion && cmp(version, row.fixedVersion) >= 0) return false;
+  if (row.lastAffectedVersion && cmp(version, row.lastAffectedVersion) > 0) return false;
 
   return true;
 }
@@ -826,6 +883,7 @@ export function matchesRpmVersionRange(
   version: string,
 ): boolean {
   if (!row.versionEnd) return row.patchAvailable === false;
+  if (!moduleFixApplies(row.versionEnd, version)) return false;
   // A build tagged with its minor-release stream ("el9_8") is judged against
   // that stream's own fix, not the newest one across streams: a fix that only
   // an older stream (EUS, E4S, ...) received does not reach it, and a build
