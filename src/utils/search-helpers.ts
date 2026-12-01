@@ -814,6 +814,28 @@ export function matchesRpmStyleOsvVersion(
 }
 
 /**
+ * An advisory can list one package with several fixed versions as separate ranges
+ * (AlmaLinux lists both the Alma rebuild "-4.el8.alma" and the original "-4.el8").
+ * A version at or past any one of them is fixed, so a row that matched is dropped
+ * when a sibling row of the same vulnerability and package is fixed for this version.
+ */
+export function dropRowsFixedBySibling<R extends { vulnerabilityId: string; packageName: string; fixedVersion: string | null }>(
+  matched: R[],
+  all: R[],
+  version: string,
+  cmp: (a: string, b: string) => number | null,
+): R[] {
+  const fixed = new Set<string>();
+  for (const r of all) {
+    if (!r.fixedVersion) continue;
+    const c = cmp(version, r.fixedVersion);
+    if (c !== null && c >= 0) fixed.add(`${r.vulnerabilityId}\u001f${r.packageName}`);
+  }
+  if (fixed.size === 0) return matched;
+  return matched.filter(r => !fixed.has(`${r.vulnerabilityId}\u001f${r.packageName}`));
+}
+
+/**
  * Go module order (compareGoVersions), falling back to normalizeVersion() for a
  * bound that is not a Go module version: a few OSV Go records carry one ("1.13",
  * "9.6.0b1"), and those rows matched by the encoding until now. Null when neither
