@@ -37,6 +37,7 @@ import {
   keepsRedHatRebuild,
   matchesDpkgStyleVersion,
   matchesRpmStyleOsvVersion,
+  dropRowsFixedBySibling,
   matchesGoVersion,
   compareGoOrEncoded,
   matchesRpmVersionRange,
@@ -284,7 +285,15 @@ async function searchOSV(
   const filteredRows = useDpkgRangeFallback
     ? rows.filter(r => matchesDpkgStyleVersion(r, matchVersion!))
     : useRpmRangeFallback
-      ? rows.filter(r => matchesRpmStyleOsvVersion(r, version!, isBorrowedRedHatModuleBuild(ecosystem, version)))
+      ? (() => {
+          const moduleAware = isBorrowedRedHatModuleBuild(ecosystem, version);
+          return dropRowsFixedBySibling(
+            rows.filter(r => matchesRpmStyleOsvVersion(r, version!, moduleAware)),
+            rows,
+            version!,
+            moduleAware ? (a, b) => compareBorrowedModuleBuild(a, b, true) : compareRpmVersions,
+          );
+        })()
       : useGoRange
         ? rows.filter(r => (r.versionType === 'versions' ? r.affectedVersions.includes(version!) : matchesGoVersion(r, version!)))
         : rows;

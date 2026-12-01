@@ -1,3 +1,4 @@
+import { compareRpmVersions } from './rpm-version.js';
 import { describe, it, expect } from 'vitest';
 import {
   dedup,
@@ -15,6 +16,7 @@ import {
   matchesBorrowedModuleBuild,
   matchesDpkgStyleVersion,
   matchesRpmStyleOsvVersion,
+  dropRowsFixedBySibling,
   matchesGoVersion,
   compareGoOrEncoded,
   matchesRpmVersionRange,
@@ -1132,5 +1134,28 @@ describe('newestFirst', () => {
     const items = [at('old', '2020-01-01'), at('new', '2026-11-18')];
     newestFirst(items);
     expect(items.map(r => r.id)).toEqual(['old', 'new']);
+  });
+});
+
+describe('dropRowsFixedBySibling', () => {
+  const row = (vulnerabilityId: string, fixedVersion: string | null, packageName = 'mozjs60') => ({ vulnerabilityId, packageName, fixedVersion });
+  const cmp = (a: string, b: string) => compareRpmVersions(a, b);
+
+  // ALSA-2020:1766 lists mozjs60 fixed in both the Alma rebuild and the original build.
+  const alma = row('v1', '60.9.0-4.el8.alma');
+  const orig = row('v1', '60.9.0-4.el8');
+
+  it('drops a matched row when a sibling fix is at or below the installed version', () => {
+    expect(dropRowsFixedBySibling([alma], [alma, orig], '60.9.0-4.el8', cmp)).toEqual([]);
+  });
+
+  it('keeps the row when no sibling fix reaches the installed version', () => {
+    expect(dropRowsFixedBySibling([alma, orig], [alma, orig], '60.9.0-3.el8', cmp)).toEqual([alma, orig]);
+  });
+
+  it('does not let another vulnerability or package clear the row', () => {
+    const other = row('v2', '60.9.0-4.el8');
+    const otherPkg = row('v1', '60.9.0-4.el8', 'mozjs68');
+    expect(dropRowsFixedBySibling([alma], [alma, other, otherPkg], '60.9.0-4.el8', cmp)).toEqual([alma]);
   });
 });
