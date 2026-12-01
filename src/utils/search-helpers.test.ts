@@ -18,6 +18,8 @@ import {
   matchesGoVersion,
   compareGoOrEncoded,
   matchesRpmVersionRange,
+  moduleFixApplies,
+  keepsRedHatRebuild,
   fixAboveInstalled,
   orderByEncoding,
   isRpmStyleOsvDistro,
@@ -440,6 +442,50 @@ describe('normalizeBorrowedModuleBuild / compareBorrowedModuleBuild', () => {
   it('leaves a non-module string untouched', () => {
     expect(normalizeBorrowedModuleBuild('1.1.1k-1.el9')).toBe('1.1.1k-1.el9');
   });
+
+  it('compares the rebuild number after the hash only when asked (AlmaLinux carries Red Hat\'s)', () => {
+    // Real AlmaLinux 8.10 qemu-kvm against Red Hat's two fixes (2026-12-01).
+    const alma = '15:6.2.0-53.module_el8.10.0+4110+4a319788.6';
+    expect(normalizeBorrowedModuleBuild(alma, true)).toBe('15:6.2.0-53.module+el8.10.0.6');
+    expect(compareBorrowedModuleBuild(alma, '15:6.2.0-53.module+el8.10.0+23760+c0926e61.6', true)).toBe(0);
+    expect(compareBorrowedModuleBuild(alma, '15:6.2.0-53.module+el8.10.0+23081+c18b1ee3.4', true)).toBeGreaterThan(0);
+    // AlmaLinux's own ".alma" mark after Red Hat's number.
+    expect(normalizeBorrowedModuleBuild('1:1.18.0-3.module_el8.4.0+2472+f736ed63.1.alma', true)).toBe('1:1.18.0-3.module+el8.4.0.1');
+  });
+
+  it('drops the rebuild number by default (Rocky counts its own)', () => {
+    // Real Rocky Linux 8 httpd ".8" against Red Hat's ".13" for the same fix.
+    const rocky = '0:2.4.37-65.module+el8.10.0+40197+0231e209.8';
+    expect(normalizeBorrowedModuleBuild(rocky)).toBe('0:2.4.37-65.module+el8.10.0');
+    expect(compareBorrowedModuleBuild(rocky, '0:2.4.37-65.module+el8.10.0+25092+6f3ea0dd.13')).toBe(0);
+  });
+});
+
+describe('keepsRedHatRebuild', () => {
+  it('is AlmaLinux only', () => {
+    expect(keepsRedHatRebuild('AlmaLinux:8')).toBe(true);
+    expect(keepsRedHatRebuild('Rocky Linux:8')).toBe(false);
+    expect(keepsRedHatRebuild(undefined)).toBe(false);
+  });
+});
+
+describe('moduleFixApplies', () => {
+  it('does not apply a module build fix to a package installed outside any module', () => {
+    // Real AlmaLinux 8.10: non-modular perl-Pod-Escapes against the perl:5.30 stream's build.
+    expect(moduleFixApplies('1:1.07-396.module+el8.10.0+21354+3ad137bb', '1:1.07-395.el8')).toBe(false);
+    expect(moduleFixApplies('1:1.07-396.module_el8.1.0+6019+b22674e1', '1:1.07-395.el8')).toBe(false);
+  });
+
+  it('applies a plain fix to anything, and a module fix to a module build', () => {
+    expect(moduleFixApplies('0:0.4.15-5.5.el8_10', '0.4.15-5.2.el8')).toBe(true);
+    expect(moduleFixApplies('0:0.4.15-5.5.el8_10', '1.0-1.module_el8.6.0+1+abc')).toBe(true);
+    expect(moduleFixApplies('1.0-2.module+el8.6.0+5+def', '1.0-1.module_el8.6.0+1+abc')).toBe(true);
+    expect(moduleFixApplies(null, '1.0-1.el8')).toBe(true);
+  });
+
+  it('keeps the plain comparison for a bare version, which does not say how it was installed', () => {
+    expect(moduleFixApplies('18.4-2.module+el9.8.0+24359+da7fad50', '18.2')).toBe(true);
+  });
 });
 
 describe('matchesBorrowedModuleBuild', () => {
@@ -633,6 +679,25 @@ describe('matchesRpmStyleOsvVersion', () => {
     )).toBe(true);
   });
 
+  it('does not report a module stream\'s fix against a package installed outside any module', () => {
+    const r = row({ introducedVersion: '0', fixedVersion: '1:1.07-396.module_el8.1.0+6019+b22674e1' });
+    expect(matchesRpmStyleOsvVersion(r, '1:1.07-395.el8')).toBe(false);
+    // Still reported for a module build below it.
+    expect(matchesRpmStyleOsvVersion(r, '1:1.07-395.module_el8.1.0+5000+aaaaaaaa')).toBe(true);
+  });
+
+  it('compares AlmaLinux module builds without their build counter and hash when module-aware', () => {
+    // Real AlmaLinux 8.10: netcf-libs installed from one context, ALSA naming another.
+    const r = row({ introducedVersion: '0', fixedVersion: '0.2.8-12.module_el8.6.0+3161+a07c0ea5' });
+    const installed = '0.2.8-12.module_el8.6.0+2880+7d9e3703';
+    expect(matchesRpmStyleOsvVersion(r, installed)).toBe(true);
+    expect(matchesRpmStyleOsvVersion(r, installed, true)).toBe(false);
+    // An older point release's build is still below a newer one's fix.
+    expect(matchesRpmStyleOsvVersion(row({ introducedVersion: '0', fixedVersion: '0.2.8-12.module_el8.10.0+4000+bbbbbbbb' }), installed, true)).toBe(true);
+    // And a real release bump is still a fix.
+    expect(matchesRpmStyleOsvVersion(row({ introducedVersion: '0', fixedVersion: '0.2.8-13.module_el8.6.0+3161+a07c0ea5' }), installed, true)).toBe(true);
+  });
+
   it('uses compareRpmVersions, not compareDpkgVersions — the two disagree on "~"', () => {
     // dpkg's verrevcmp special-cases "~" to sort before everything, so
     // "1.0~rc1" < "1.0" there; this codebase's rpmvercmp has no such special
@@ -661,6 +726,12 @@ describe('matchesRpmVersionRange', () => {
 
   it('excludes versions above the fix version', () => {
     expect(matchesRpmVersionRange(row('1.9.15-8.p5.el10_0.2'), '1.9.16-1.el10')).toBe(false);
+  });
+
+  it('does not match a module stream\'s fix against a package installed outside any module', () => {
+    expect(matchesRpmVersionRange(row('0:1.07-396.module+el8.10.0+21354+3ad137bb'), '1:1.07-395.el8')).toBe(false);
+    // A plain fix still matches a plain package.
+    expect(matchesRpmVersionRange(row('0:0.4.15-5.5.el8_10'), '0.4.15-5.2.el8')).toBe(true);
   });
 
   it('never matches a row with no upper bound and unknown patch status', () => {
