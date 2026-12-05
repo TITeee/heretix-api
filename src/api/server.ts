@@ -9,6 +9,7 @@ import vulnerabilitiesRoute from './routes/vulnerabilities.js';
 import dashboardRoute from './routes/dashboard.js';
 import jobsRoute from './routes/jobs.js';
 import catalogRoute from './routes/catalog.js';
+import sourcesRoute from './routes/sources.js';
 import { MIN_KEY_LENGTH, hasAdminKey, requireAdminKey, requireApiKey } from './auth.js';
 import { trustProxyFromEnv } from './trust-proxy.js';
 
@@ -154,6 +155,7 @@ export async function createServer() {
     app.addHook('onRequest', requireApiKey);
     await app.register(vulnerabilitiesRoute, { prefix: '/api/v1' });
     await app.register(catalogRoute, { prefix: '/api/v1' });
+    await app.register(sourcesRoute, { prefix: '/api/v1' });
   });
 
   // Running and switching jobs takes the admin key (see auth.ts).

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { prisma } from '../db/client.js';
 import { resetDb } from '../test-utils/db.js';
-import { importCveRecords } from './cna-importer.js';
+import { deltaBundlesOrThrow, importCveRecords } from './cna-importer.js';
 import type { CveRecord } from './cna-fetcher.js';
 
 // Real shape confirmed live for CVE-2024-3400.
@@ -172,5 +172,32 @@ describe('importCveRecords / SSVC', () => {
     const result = await importCveRecords([record]);
     expect(result.ssvcUpdated).toBe(0);
     expect(await vulnerabilityByCveId('CVE-2024-2222')).toBeNull();
+  });
+});
+
+describe('deltaBundlesOrThrow', () => {
+  const release = (published: string, assetNames: string[]) => ({
+    tag_name: `cve_${published}`,
+    published_at: published,
+    assets: assetNames.map((name) => ({ name, browser_download_url: `https://example.test/${name}`, size: 1 })),
+  });
+  const since = new Date('2026-09-11T00:30:00Z');
+
+  it('returns the delta bundles published since the cursor', () => {
+    const assets = deltaBundlesOrThrow([release('2026-09-11T01:00:00Z', ['2026-09-11_delta_CVEs_at_0100Z.zip'])], since);
+    expect(assets.map((a) => a.name)).toEqual(['2026-09-11_delta_CVEs_at_0100Z.zip']);
+  });
+
+  it('returns nothing when no release is newer than the cursor (a run soon after another)', () => {
+    expect(deltaBundlesOrThrow([release('2026-09-11T00:00:00Z', ['2026-09-11_delta_CVEs_at_0000Z.zip'])], since)).toEqual([]);
+  });
+
+  it('fails on an empty release list', () => {
+    expect(() => deltaBundlesOrThrow([], since)).toThrow(/lists no releases/);
+  });
+
+  it('fails when newer releases carry no delta bundle (a renamed asset)', () => {
+    expect(() => deltaBundlesOrThrow([release('2026-09-11T01:00:00Z', ['2026-09-11_changes_at_0100Z.zip'])], since))
+      .toThrow(/1 release\(s\) since 2026-09-11T00:30:00.000Z but no delta bundle/);
   });
 });

@@ -336,6 +336,41 @@ GET /api/v1/vulnerabilities/stats
 }
 ```
 
+## Data source status
+
+```
+GET /api/v1/sources/status
+```
+
+Whether each data source the API is set to collect is up to date, for a client to warn about (heretix-management shows it and notifies Slack). Takes the API key. A source that is switched off is not listed; a run in progress is not looked at.
+
+```json
+{
+  "checkedAt": "2026-12-05T13:00:00.000Z",
+  "sources": [
+    {
+      "source": "nvd",
+      "label": "NVD",
+      "state": "failed",
+      "lastSuccessAt": "2026-12-04T07:00:00.000Z",
+      "lastRunAt": "2026-12-05T11:00:00.000Z",
+      "consecutiveFailures": 2,
+      "error": "Request failed with status code 503",
+      "fetchFailed": null
+    }
+  ]
+}
+```
+
+| `state` | Meaning |
+|---|---|
+| `ok` | The last finished run completed, within the stale limit |
+| `failed` | The last finished run failed; `consecutiveFailures` says how many in a row, and `error` why (at most 300 characters) |
+| `stale` | No completed run for three days (ten for the weekly `debian-source-packages`): the job is not being run, or keeps failing |
+| `never_run` | Switched on but never completed, e.g. NVD before its first load |
+
+`fetchFailed` is how many items the last completed run of a vendor advisory source could not fetch, when any.
+
 ## Import status
 
 Takes the admin key (`ADMIN_API_KEY`). The JSON behind the dashboard: the latest job per source, record counts, and per-OSV-ecosystem status. `osvEcosystems[].maintained` is `false` for distro releases outside the [support policy](../README.md#supported-os-releases). `needsFirstLoad` (on every source row and OSV ecosystem) is `true` while a Run would be the source's full load; `canReload` is `true` when the source has a full load and is loaded already, so `run?full=true` is possible; an OSV ecosystem being loaded for the first time is listed already, with 0 records. Per-ecosystem record counts are cached for 5 minutes.

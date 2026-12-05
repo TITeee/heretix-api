@@ -11,6 +11,8 @@ export interface JobResult {
   inserted?: number;
   updated?: number;
   failed?: number;
+  /** Merged into the CollectionJob row's metadata, e.g. { fetchFailed } for the dashboard. */
+  metadata?: Record<string, unknown>;
 }
 
 /**
@@ -46,6 +48,11 @@ export interface JobDefinition {
    * full load first. A manual Run does that load by itself when `isLoaded()` is
    * false (the job then gets mode 'full'); the schedule skips the job until then.
    */
+  /**
+   * How long the source may go without a completed run before it counts as stale
+   * (jobs/source-status.ts). Three days unless set: a job that runs weekly needs more.
+   */
+  staleAfterMs?: number;
   firstLoad?: {
     isLoaded: () => Promise<boolean>;
     /** The full load holds a whole dataset in memory: it counts as heavy. */

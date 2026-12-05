@@ -36,9 +36,26 @@ export async function fetchKEVCatalog(): Promise<KEVEntry[]> {
   logger.info({ url: KEV_URL }, 'Fetching CISA KEV catalog');
 
   const response = await axios.get<KEVCatalog>(KEV_URL, { timeout: 30000 });
+  const entries = checkKEVCatalog(response.data);
+  logger.info({ count: entries.length }, 'KEV catalog fetched');
+  return entries;
+}
 
-  logger.info({ count: response.data.count }, 'KEV catalog fetched');
-  return response.data.vulnerabilities;
+/**
+ * The entries of a KEV catalog that is whole, or an error. The import clears every
+ * KEV flag and sets them again from the catalog, so an empty or cut-short catalog
+ * would quietly take known-exploited CVEs off the list (and with them their SLA
+ * and the findings kept for being on it). The catalog states its own size.
+ */
+export function checkKEVCatalog(catalog: Partial<KEVCatalog> | null | undefined): KEVEntry[] {
+  const entries = Array.isArray(catalog?.vulnerabilities) ? catalog.vulnerabilities : null;
+  if (!entries || entries.length === 0) {
+    throw new Error('CISA KEV catalog has no entries -- the feed may have changed or be broken; the KEV flags were kept');
+  }
+  if (typeof catalog?.count === 'number' && entries.length !== catalog.count) {
+    throw new Error(`CISA KEV catalog says it has ${catalog.count} entries but holds ${entries.length}; the KEV flags were kept`);
+  }
+  return entries;
 }
 
 // ─── Import ───────────────────────────────────────────────────

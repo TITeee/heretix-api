@@ -308,7 +308,11 @@ async function pruneStaleAdvisories(source: string, seenExternalIds: Set<string>
 }
 
 /**
- * Run fetch and import in one step using an AdvisoryFetcher
+ * Run fetch and import in one step using an AdvisoryFetcher.
+ *
+ * Throws, after importing what was read, when the fetch returned nothing or when
+ * as many items failed to fetch as were read: either is recorded as a failed job
+ * rather than a completed one with a small count, which looks like a quiet day.
  */
 export async function runAdvisoryFetcher(fetcher: AdvisoryFetcher): Promise<{
   total: number;
@@ -356,6 +360,13 @@ export async function runAdvisoryFetcher(fetcher: AdvisoryFetcher): Promise<{
     throw new Error(
       `${source}: fetch returned zero advisories` +
       (fetchFailed > 0 ? ` (${fetchFailed} item(s) failed to fetch)` : ' — the source page or feed format may have changed'),
+    );
+  } else if (fetchFailed >= advisories.length) {
+    // Half or more of what the source lists could not be read: the advisories that were
+    // read are kept, but the run is not a success, and nothing is pruned on its word.
+    throw new Error(
+      `${source}: ${fetchFailed} item(s) failed to fetch and only ${advisories.length} advisories were read` +
+      ' — the source may be down, blocking requests, or have changed its format',
     );
   } else if (fetcher.isCompleteSnapshot()) {
     const seenIds = new Set(advisories.map(a => a.externalId));

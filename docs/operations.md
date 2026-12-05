@@ -97,6 +97,20 @@ The setting is stored in `JobConfig` and checked when the job fires, so a change
 
 Each job run is recorded in `CollectionJob`: status, counts, error message, peak memory (`metadata.peakMemoryMb`), and the cursor for the next delta run.
 
+### When a job fails instead of completing
+
+A run that brought nothing, or only part of what the source has, is recorded as **failed** with the reason, never as a completed run with a small count, which looks like a quiet day. What was there before is kept: a failed run deletes and clears nothing, and the next delta run starts from the last completed one.
+
+| Job | Fails when |
+|---|---|
+| Vendor advisories (`advisory-*`) | the fetch returned no advisories, or as many items failed to fetch as were read (the ones read are still imported). Fewer failed items show as a warning count beside the status |
+| `kev` | the catalog is empty, or holds fewer entries than it says it has. The KEV flags are kept |
+| `epss` | the API returns no scores, or an empty page before its stated total |
+| `cna` | GitHub lists no cvelistV5 releases, or releases since the last run carry no delta bundle |
+| `osv-*` | the bucket is missing (404) or no longer updated |
+| `debian-tracker`, `ubuntu-tracker` | the tracker yields no entries |
+| `debian-source-packages` | a Sources index cannot be fetched (a component the suite does not publish is skipped), a release has no source packages, or OSV has a Debian release newer than any codename the API knows. The other releases are still refreshed |
+
 ### Job processes
 
 Every job runs in a process of its own, started by the API process ([src/jobs/runner.ts](../src/jobs/runner.ts)). A job that blocks for seconds, fails in an unexpected way or runs out of memory therefore stops only its own process: searches keep answering, and the job's row says what happened (`Job process crashed, most likely out of memory (heap limit 3072 MB ...)`). Before, jobs ran inside the API process, and a search could wait up to 14 seconds during the EPSS import.

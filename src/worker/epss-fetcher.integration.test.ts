@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import axios from 'axios';
 import { prisma } from '../db/client.js';
 import { resetDb } from '../test-utils/db.js';
-import { importEPSSData } from './epss-fetcher.js';
+import { fetchEPSSBulk, importEPSSData } from './epss-fetcher.js';
 
 // importEPSSData() applies its updates through a raw UPDATE ... FROM (VALUES)
 // statement, which Prisma cannot type-check: a wrong column name or a changed
@@ -88,5 +89,34 @@ describe('importEPSSData', () => {
     const { updated } = await importEPSSData([]);
     expect(updated).toBe(0);
     expect((await scoresFor('CVE-2026-0001'))?.epssScore).toBeNull();
+  });
+});
+
+describe('fetchEPSSBulk', () => {
+  const page = (total: number, cves: string[]) => ({
+    data: { total, count: cves.length, offset: 0, data: cves.map((cve) => ({ cve, epss: '0.1', percentile: '0.5' })) },
+  });
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('reads every page up to the stated total', async () => {
+    vi.spyOn(axios, 'get')
+      .mockResolvedValueOnce(page(3, ['CVE-2026-0001', 'CVE-2026-0002']))
+      .mockResolvedValueOnce(page(3, ['CVE-2026-0003']));
+    expect(await fetchEPSSBulk()).toHaveLength(3);
+  });
+
+  it('fails on an empty page before the stated total, instead of asking again for ever', async () => {
+    vi.spyOn(axios, 'get')
+      .mockResolvedValueOnce(page(3, ['CVE-2026-0001']))
+      .mockResolvedValue(page(3, []));
+    await expect(fetchEPSSBulk()).rejects.toThrow(/empty page at offset 1 of 3/);
+  });
+
+  it('fails when the API has no scores at all', async () => {
+    vi.spyOn(axios, 'get').mockResolvedValue(page(0, []));
+    await expect(fetchEPSSBulk()).rejects.toThrow(/no scores/);
   });
 });
