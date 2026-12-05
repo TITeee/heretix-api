@@ -161,7 +161,9 @@
       "deepmerge-ts": ">=8.0.0",
       "fast-copy": ">=4.1.0",
       "source-map-js": ">=1.2.2",
-      "minimatch@>=10 <11": ">=11.0.1"
+      "minimatch@>=10 <11.0.8": ">=11.0.8 <12",
+      "effect": ">=3.22.1 <4.0.0",
+      "cross-spawn": ">=7.1.0 <8.0.0"
     },
     "onlyBuiltDependencies": [
       "@prisma/engines",
