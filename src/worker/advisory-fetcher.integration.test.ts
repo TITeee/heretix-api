@@ -204,6 +204,19 @@ describe('runAdvisoryFetcher — stale-advisory pruning', () => {
     expect(await missingRunCountOf(STALE)).toBe(0);
   });
 
+  it('fails the run, after importing what it read, when as many items failed to fetch as were read', async () => {
+    const fetcher = { ...fakeFetcher('fortinet', [keeper]), fetchFailedCount: () => 1 };
+    await expect(runAdvisoryFetcher(fetcher)).rejects.toThrow(/1 item\(s\) failed to fetch and only 1 advisories were read/);
+
+    expect(await existsAdvisory(KEEP)).toBe(true);
+    expect(await missingRunCountOf(STALE)).toBe(0);
+  });
+
+  it('completes with the count when fewer items failed to fetch than were read', async () => {
+    const fetcher = { ...fakeFetcher('fortinet', [keeper, makeAdvisory({ externalId: STALE })]), fetchFailedCount: () => 1 };
+    expect(await runAdvisoryFetcher(fetcher)).toMatchObject({ total: 2, fetchFailed: 1 });
+  });
+
   it('skips pruning for a fetcher reporting a partial snapshot', async () => {
     // e.g. PAN/Cisco in mode:'latest' — absence only means "outside the
     // recent window", not "retracted".

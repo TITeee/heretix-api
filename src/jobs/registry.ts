@@ -56,6 +56,8 @@ async function runAdvisory(source: string, fetcher: AdvisoryFetcher): Promise<Jo
     inserted: result.inserted,
     updated: result.updated,
     failed: result.failed,
+    // Shown beside the job's status on the dashboard.
+    ...(result.fetchFailed > 0 && { metadata: { fetchFailed: result.fetchFailed } }),
   };
 }
 
@@ -147,6 +149,7 @@ export const STATIC_JOBS: JobDefinition[] = [
     source: 'debian-source-packages',
     label: 'Debian Source Packages',
     cron: '0 7 * * 0',
+    staleAfterMs: 10 * DAY_MS,
     run: async () => {
       const result = await importDebianSourceMappings();
       return { updated: result.updated };

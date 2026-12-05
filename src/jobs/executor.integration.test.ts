@@ -32,6 +32,19 @@ describe('executeJob', () => {
     expect(job?.completedAt).not.toBeNull();
   });
 
+  it('keeps what a job reports in its metadata, beside what the row had', async () => {
+    const def: JobDefinition = {
+      source: 'test-source-metadata', label: 'Test', cron: '0 0 * * *',
+      run: async () => ({ fetched: 4, metadata: { fetchFailed: 2 } }),
+    };
+    const row = await prisma.collectionJob.create({ data: { source: def.source, status: 'running', startedAt: new Date(), metadata: { mode: 'delta' } } });
+
+    await runRecordedJob(def, row.id);
+
+    const job = await prisma.collectionJob.findUniqueOrThrow({ where: { id: row.id } });
+    expect(job.metadata).toEqual({ mode: 'delta', fetchFailed: 2 });
+  });
+
   it('records a failed CollectionJob with the error message when run() throws', async () => {
     const def: JobDefinition = {
       source: 'test-source-failure',

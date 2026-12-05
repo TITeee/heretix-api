@@ -9,6 +9,7 @@ import {
   type CnaTexts,
   type CveRecord,
   type DropReason,
+  type GitHubRelease,
   type ParsedCveRecord,
   type SsvcAssessment,
   cveIdOf,
@@ -321,8 +322,26 @@ export async function bootstrapCna(years: string[]): Promise<CnaImportResult> {
  * filtered here: a delta only contains recently changed records, and an older
  * CVE being revised now is exactly as worth storing.
  */
+/**
+ * The delta bundles published since `since`, or an error when the release list says
+ * something is wrong. The CVE Program publishes a release every hour, so an empty list,
+ * or releases with no delta bundle among them (a renamed asset), would otherwise be a
+ * completed run that imported nothing and moved the cursor past what it missed.
+ */
+export function deltaBundlesOrThrow(releases: GitHubRelease[], since: Date): ReturnType<typeof findDeltaBundles> {
+  if (!Array.isArray(releases) || releases.length === 0) {
+    throw new Error('cvelistV5 lists no releases -- GitHub may be refusing requests (rate limit) or the repository has moved');
+  }
+  const assets = findDeltaBundles(releases, since);
+  const newer = releases.filter((r) => new Date(r.published_at) > since).length;
+  if (newer > 0 && assets.length === 0) {
+    throw new Error(`cvelistV5 has ${newer} release(s) since ${since.toISOString()} but no delta bundle among them -- the asset naming may have changed`);
+  }
+  return assets;
+}
+
 export async function importCnaDelta(since: Date): Promise<CnaImportResult> {
-  const assets = findDeltaBundles(await listReleases(100), since);
+  const assets = deltaBundlesOrThrow(await listReleases(100), since);
   logger.info({ since: since.toISOString(), bundles: assets.length }, 'Importing CNA delta bundles');
 
   const total = emptyResult();

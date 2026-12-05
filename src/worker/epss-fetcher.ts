@@ -66,6 +66,11 @@ export async function fetchEPSSBulk(date?: string): Promise<EPSSEntry[]> {
     const { data } = response;
     total = data.total;
     const pageItems = data.data ?? [];
+    // A page with nothing on it before the stated total would loop for ever, and an
+    // answer that stops short would update only part of the scores.
+    if (pageItems.length === 0 && offset < total) {
+      throw new Error(`EPSS API returned an empty page at offset ${offset} of ${total}`);
+    }
 
     for (const entry of pageItems) {
       const epss = parseFloat(entry.epss);
@@ -78,6 +83,9 @@ export async function fetchEPSSBulk(date?: string): Promise<EPSSEntry[]> {
     logger.info({ offset, total }, 'EPSS page fetched');
   }
 
+  if (allEntries.length === 0) {
+    throw new Error('EPSS API returned no scores -- the API may have changed; the stored scores were kept');
+  }
   logger.info({ count: allEntries.length, date: date ?? 'latest' }, 'EPSS bulk fetch complete');
   return allEntries;
 }

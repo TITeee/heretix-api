@@ -139,11 +139,14 @@ export async function runRecordedJob(
   jobId: string,
   metadata?: () => Record<string, unknown>,
 ): Promise<'completed' | 'failed'> {
-  const withMetadata = async (data: Prisma.CollectionJobUpdateInput): Promise<Prisma.CollectionJobUpdateInput> => {
-    if (!metadata) return data;
+  const withMetadata = async (
+    data: Prisma.CollectionJobUpdateInput,
+    fromJob?: Record<string, unknown>,
+  ): Promise<Prisma.CollectionJobUpdateInput> => {
+    if (!metadata && !fromJob) return data;
     const current = await prisma.collectionJob.findUnique({ where: { id: jobId }, select: { metadata: true } }).catch(() => null);
     const base = current?.metadata && typeof current.metadata === 'object' ? (current.metadata as Record<string, unknown>) : {};
-    return { ...data, metadata: { ...base, ...metadata() } as Prisma.InputJsonValue };
+    return { ...data, metadata: { ...base, ...fromJob, ...metadata?.() } as Prisma.InputJsonValue };
   };
 
   try {
@@ -156,7 +159,7 @@ export async function runRecordedJob(
       totalInserted: result.inserted ?? 0,
       totalUpdated: result.updated ?? 0,
       totalFailed: result.failed ?? 0,
-    }));
+    }, result.metadata));
     logger.info({ job: def.source, ...result }, 'Job completed');
     return 'completed';
   } catch (err) {
