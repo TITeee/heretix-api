@@ -337,6 +337,43 @@ function severityTier(r: VulnerabilityResult): number {
   return score > 0 ? 1 : 0;
 }
 
+/** The statuses with which a vendor says no fix is coming, or none it will name. */
+const NO_FIX_COMING: ReadonlySet<string> = new Set(['deferred', 'will_not_fix', 'out_of_support']);
+const VENDOR_SEVERE: ReadonlySet<string> = new Set(['critical', 'important', 'high']);
+
+/**
+ * Whether a caller that asked to leave out unfixed findings loses this one: there
+ * is no fixed version, the vendor has deferred it, will not fix it or no longer
+ * supports the product, and it is neither on CISA KEV nor rated Critical,
+ * Important or High by the vendor or distribution.
+ */
+export function isLowPriorityUnfixed(r: Pick<VulnerabilityResult, 'fixedVersion' | 'fixStatus' | 'isKev' | 'distroPriority'>): boolean {
+  return !r.fixedVersion
+    && !!r.fixStatus && NO_FIX_COMING.has(r.fixStatus)
+    && !r.isKev
+    && !VENDOR_SEVERE.has(r.distroPriority?.toLowerCase() ?? '');
+}
+
+/**
+ * `results` without the findings isLowPriorityUnfixed() leaves out, and the ids
+ * those were known by. The caller needs the ids: a finding it already holds that
+ * is merely absent would read as no longer reported. An id that a kept result also
+ * answers to is not listed.
+ */
+export function excludeLowPriorityUnfixed(results: VulnerabilityResult[]): {
+  kept: VulnerabilityResult[];
+  excluded: number;
+  excludedIds: string[];
+} {
+  const kept: VulnerabilityResult[] = [];
+  const dropped: VulnerabilityResult[] = [];
+  for (const r of results) (isLowPriorityUnfixed(r) ? dropped : kept).push(r);
+  const idsOf = (r: VulnerabilityResult) => [r.externalId || r.id, ...r.aliases];
+  const stillReported = new Set(kept.flatMap(idsOf));
+  const excludedIds = [...new Set(dropped.flatMap(idsOf))].filter(id => !stillReported.has(id));
+  return { kept, excluded: dropped.length, excludedIds };
+}
+
 /**
  * The `cap` results to keep out of `results`: all of them if they fit,
  * otherwise those that matter most -- known exploited first, then by severity

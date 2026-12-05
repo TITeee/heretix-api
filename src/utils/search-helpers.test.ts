@@ -16,6 +16,8 @@ import {
   matchesBorrowedModuleBuild,
   matchesDpkgStyleVersion,
   matchesRpmStyleOsvVersion,
+  isLowPriorityUnfixed,
+  excludeLowPriorityUnfixed,
   dropRowsFixedBySibling,
   matchesGoVersion,
   compareGoOrEncoded,
@@ -1157,5 +1159,44 @@ describe('dropRowsFixedBySibling', () => {
     const other = row('v2', '60.9.0-4.el8');
     const otherPkg = row('v1', '60.9.0-4.el8', 'mozjs68');
     expect(dropRowsFixedBySibling([alma], [alma, other, otherPkg], '60.9.0-4.el8', cmp)).toEqual([alma]);
+  });
+});
+
+describe('excludeLowPriorityUnfixed', () => {
+  const result = (o: Partial<VulnerabilityResult> & { externalId: string }) => ({
+    id: `id-${o.externalId}`, aliases: [o.externalId], fixedVersion: null, fixStatus: 'deferred', isKev: false, distroPriority: null, ...o,
+  }) as VulnerabilityResult;
+
+  it('leaves out an unfixed finding the vendor deferred, will not fix or no longer supports', () => {
+    for (const fixStatus of ['deferred', 'will_not_fix', 'out_of_support'] as const) {
+      expect(isLowPriorityUnfixed(result({ externalId: 'CVE-1', fixStatus }))).toBe(true);
+    }
+  });
+
+  it('keeps one with a fix, an open status, a KEV entry or a severe vendor rating', () => {
+    const keep: Partial<VulnerabilityResult>[] = [
+      { fixedVersion: '1.2-3' },
+      { fixStatus: 'affected' },
+      { fixStatus: 'under_investigation' },
+      { fixStatus: null },
+      { isKev: true },
+      { distroPriority: 'critical' },
+      { distroPriority: 'Important' },
+      { distroPriority: 'high' },
+    ];
+    for (const o of keep) expect(isLowPriorityUnfixed(result({ externalId: 'CVE-1', ...o }))).toBe(false);
+    expect(isLowPriorityUnfixed(result({ externalId: 'CVE-1', distroPriority: 'moderate' }))).toBe(true);
+  });
+
+  it('lists every id of what it left out, except one a kept result answers to', () => {
+    const results = [
+      result({ externalId: 'CVE-1', aliases: ['CVE-1', 'OSV-1'] }),
+      result({ externalId: 'CVE-2', aliases: ['CVE-2', 'OSV-2'] }),
+      result({ externalId: 'OSV-2', aliases: ['OSV-2'], fixedVersion: '2.0' }),
+    ];
+    const { kept, excluded, excludedIds } = excludeLowPriorityUnfixed(results);
+    expect(kept.map(r => r.externalId)).toEqual(['OSV-2']);
+    expect(excluded).toBe(2);
+    expect(excludedIds).toEqual(['CVE-1', 'OSV-1', 'CVE-2']);
   });
 });
