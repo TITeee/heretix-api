@@ -113,6 +113,15 @@ pnpm validate:nodejs --vendor=oracle-linux  # sweep mode, vendor=oracle-linux
 
 *Recall settled in the 62–70% range, unaffected by the fixes above (they only remove over-broad matches). Root cause, found by cross-referencing the 79 unique missed CVEs against the DB: 39 (49%) have **no** `nodejs` row at all under `red-hat`/`oracle-linux`, for any major — not missing data, but a mismatch between ground truth (upstream `nodejs/security-wg`, which has no concept of a distro's packaging window) and each RHEL/Oracle Linux module stream's bounded lifespan. Two patterns account for nearly all of it: fixed before the stream existed (CVE-2018-7161/7162/7164 patched upstream at `10.4.1`, but RHEL8's `nodejs:10` stream's first shipped build was already `10.14.1` — nothing to fix), and fixed after the stream was retired (CVE-2021-3449 patched upstream at `10.24.1`, but `nodejs:10`'s last build was `10.24.0`, retired around upstream Node 10's own April-2021 EOL). This is a limitation of `validate-nodejs.ts`'s ground-truth model, not a search or fetcher defect — fixing it would mean bounding ground-truth expectations to each stream's observed `versionEnd` range, not touching production code. Not yet implemented.*
 
+**Re-measured 2026-12-05**, with the version queried with its epoch (`1:20.11.1`), as an installed RHEL or Oracle Linux `nodejs` package reports it:
+
+| Vendor | Boundary points | TP | FP | FN | Precision | Recall | F1 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Red Hat (RHEL 8+9) | 162 | 2,695 | 2,701 | 1,072 | **49.94%** | 71.54% | 58.82% |
+| Oracle Linux | 162 | 2,249 | 2,528 | 1,518 | **47.08%** | 59.70% | 52.65% |
+
+The table above was measured when the fetchers stored a fix's version without its epoch. Since 2026-09-02 they keep it (every `nodejs` fix carries epoch 1), and `validate-nodejs.ts` still queried without one, which reads as epoch 0 and so as older than every fix: the sweep then measured about 16% precision (RHEL) and 14% (Oracle Linux). That was an artifact of the script, not of search: a real host sends the epoch. The counts are not directly comparable with the table above: the data has changed since, and the boundary points went from 154 to 162.
+
 ## Sampled spot check (Ubuntu / Debian / Alpine)
 
 Unlike the vendor OVAL/HTML sources above, OSV data arrives as already-structured JSON with no scrape/parse step of our own — the imported `OSVAffectedPackage` rows already *are* the ground truth, so these scripts read the DB directly instead of re-fetching anything live. These ecosystems have millions of rows (Ubuntu alone: ~1.9M) — several orders of magnitude past what an exhaustive sweep can cover — so this is a bounded **sample**, not exhaustive: 500 rows with an enumerated `affectedVersions` list (exercises the pre-existing exact-match path) plus 500 rows with only a continuous range and no enumerated list (exercises the dpkg-range fallback described below).

@@ -31,6 +31,9 @@
  * VENDORS below), since ground truth here has no concept of which OS major a
  * given nodejs module stream shipped on.
  *
+ * The API is queried with the version as an installed package reports it, with
+ * its epoch (QUERY_EPOCH); ground truth compares the upstream version alone.
+ *
  * Version comparisons use compareRpmVersions (rpmvercmp), matching
  * matchesRpmVersionRange() (search-helpers.ts), the actual comparison the
  * search endpoint performs for RPM-vendor ecosystems.
@@ -51,6 +54,11 @@ import {
 const PAGE_SIZE = 500; // API-enforced max (see zod schema in vulnerabilities.ts)
 const CONCURRENCY = 20; // matches the API's own pg pool size (see src/db/client.ts)
 const PRODUCT = 'nodejs';
+// Every nodejs fix in the RHEL and Oracle Linux OVAL data carries epoch 1
+// ("1:20.11.1-1.module+el8..."), and an installed package reports it too. A
+// query without one reads as epoch 0, older than every fix, so the fix rows of
+// all module streams match it and show up as false positives.
+const QUERY_EPOCH = '1';
 const SECURITY_WG_INDEX_URL = 'https://raw.githubusercontent.com/nodejs/security-wg/main/vuln/core/index.json';
 
 // Module-stream majors RHEL 8/9 and Oracle Linux 8/9 actually package.
@@ -189,7 +197,7 @@ async function queryLocalAPI(baseUrl: string, version: string, vendor: VendorCon
 
   const perEcosystem = await Promise.all(vendor.ecosystems.map(ecosystem =>
     queryAllPages(async (offset) => {
-      const url = `${baseUrl}/api/v1/vulnerabilities/search?package=${encodeURIComponent(PRODUCT)}&version=${encodeURIComponent(version)}&ecosystem=${encodeURIComponent(ecosystem)}&limit=${PAGE_SIZE}&offset=${offset}`;
+      const url = `${baseUrl}/api/v1/vulnerabilities/search?package=${encodeURIComponent(PRODUCT)}&version=${encodeURIComponent(`${QUERY_EPOCH}:${version}`)}&ecosystem=${encodeURIComponent(ecosystem)}&limit=${PAGE_SIZE}&offset=${offset}`;
       try {
         const res = await axios.get<{ results: ApiVulnerability[] }>(url, { timeout: 30000, headers });
         return res.data.results ?? [];
