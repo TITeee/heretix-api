@@ -191,6 +191,8 @@ curl -X POST -H "x-api-key: $API_KEY" -H "Content-Type: application/json" \
 
 An entry can also give `sourcePackage` and `sourceVersion`, as in the single search.
 
+`"excludeUnfixed": true` beside `packages` leaves out the findings that have no fixed version, whose vendor status is `deferred`, `will_not_fix` or `out_of_support`, that are not on CISA KEV, and that the vendor or distribution does not rate Critical, Important or High. They are left out before the cap, and `total` counts what is left. Each entry of `results` then also has `excluded` (how many were left out) and `excludedIds` (the ids they are known by), so that a client holding such a finding can tell it from one that is no longer reported.
+
 Each entry of `results` repeats `package`, `version` and `ecosystem`, and carries:
 
 | Field | Description |

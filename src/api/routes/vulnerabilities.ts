@@ -37,6 +37,7 @@ import {
   keepsRedHatRebuild,
   matchesDpkgStyleVersion,
   matchesRpmStyleOsvVersion,
+  excludeLowPriorityUnfixed,
   dropRowsFixedBySibling,
   matchesGoVersion,
   compareGoOrEncoded,
@@ -97,6 +98,8 @@ const batchSearchSchema = z.object({
     ecosystem: clientText(ECOSYSTEM_MAX).min(1).optional(),
     ...sourceFields,
   })).min(1).max(1000),
+  /** Leave out the unfixed findings of low priority (isLowPriorityUnfixed()). */
+  excludeUnfixed: z.boolean().optional(),
 });
 
 // Fields to select from the master table
@@ -1361,7 +1364,7 @@ export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
     // Per client address and minute, on top of the global limit. 0 leaves only the global one.
     config: batchRateLimit > 0 ? { rateLimit: { max: batchRateLimit, timeWindow: '1 minute' } } : {},
   }, async (request, reply) => {
-    const { packages } = batchSearchSchema.parse(request.body);
+    const { packages, excludeUnfixed } = batchSearchSchema.parse(request.body);
 
     const release = batchGate.tryAcquire();
     if (!release) {
@@ -1406,10 +1409,13 @@ export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
         results.push(
           ...await Promise.race([timedOut, Promise.all(
             chunk.map(async (pkg) => {
-              const all = await searchAllVulnerabilities(pkg.package, pkg.version, pkg.ecosystem, undefined, {
+              const found = await searchAllVulnerabilities(pkg.package, pkg.version, pkg.ecosystem, undefined, {
                 name: pkg.sourcePackage,
                 version: pkg.sourceVersion,
               });
+              // Before the cap, so what is left out does not take a place in it.
+              const left = excludeUnfixed ? excludeLowPriorityUnfixed(found) : null;
+              const all = left ? left.kept : found;
               return {
                 package: pkg.package,
                 version: pkg.version,
@@ -1417,6 +1423,7 @@ export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
                 vulnerabilities: keepMostSevere(all, BATCH_RESULTS_PER_PACKAGE),
                 total: all.length,
                 truncated: false,
+                ...(left && { excluded: left.excluded, excludedIds: left.excludedIds }),
               };
             }),
           )]),

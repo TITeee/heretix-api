@@ -647,6 +647,36 @@ describe('GET /api/v1/vulnerabilities/search — distroPriority', () => {
     });
   });
 
+  it('leaves out low-priority unfixed findings from a batch that asks, and names them', async () => {
+    const unfixed = (externalId: string, distroPriority: string) => importAdvisoryData({
+      externalId, cveId: externalId, distroPriority, rawData: {},
+      affectedProducts: [{
+        vendor: 'red-hat-9', product: 'demo-deferred', patchAvailable: false,
+        fixStatus: 'deferred', fixStatusDetail: 'Fix deferred',
+      }],
+    }, 'red-hat-vex');
+    await unfixed('CVE-2026-6465', 'moderate');
+    await unfixed('CVE-2026-6466', 'important');
+
+    const batch = async (excludeUnfixed?: boolean) => (await app.inject({
+      method: 'POST',
+      url: '/api/v1/vulnerabilities/search/batch',
+      headers: { 'x-api-key': API_KEY },
+      payload: { packages: [{ package: 'demo-deferred', version: '0:2.0-1.el9', ecosystem: 'Red Hat:9' }], excludeUnfixed },
+    })).json().results[0];
+    const ids = (r: { vulnerabilities: { externalId: string }[] }) => r.vulnerabilities.map(v => v.externalId).sort();
+
+    const all = await batch();
+    expect(ids(all)).toEqual(['CVE-2026-6465', 'CVE-2026-6466']);
+    expect(all.excludedIds).toBeUndefined();
+
+    const left = await batch(true);
+    expect(ids(left)).toEqual(['CVE-2026-6466']);
+    expect(left).toMatchObject({ total: 1, truncated: false, excluded: 1, excludedIds: ['CVE-2026-6465'] });
+    // The cached search itself is untouched.
+    expect(ids(await batch())).toEqual(['CVE-2026-6465', 'CVE-2026-6466']);
+  });
+
   // RHEL 9 kernel known_affected, fixed only in 9.2 E4S: the row is bounded by that older build,
   // which a 9.8 host cannot update to.
   it('gives no fixed version older than the installed build for an unfixed RHEL row', async () => {
