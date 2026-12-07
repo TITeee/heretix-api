@@ -9,9 +9,13 @@ export type { SourceStanza };
 
 const COMPONENTS = ['main', 'contrib', 'non-free', 'non-free-firmware'];
 
+// A suite that reached end of life moves from the main mirror to the archive
+// (Debian 9 and 10 today), so a 404 on the first is tried again on the second.
+const MIRRORS = ['https://deb.debian.org/debian', 'https://archive.debian.org/debian'];
+
 /**
  * Downloads and parses every component's Sources index for one Debian
- * major version. A component missing for this suite (404: older suites drop
+ * major version. A component published on neither mirror (older suites drop
  * "non-free-firmware", archived ones may drop others) is logged and skipped;
  * any other failure throws, so that a mapping left out of date fails the job.
  */
@@ -25,20 +29,25 @@ export async function fetchDebianSuiteMapping(majorVersion: number): Promise<Sou
   const results: SourceStanza[] = [];
 
   for (const component of COMPONENTS) {
-    const url = `https://deb.debian.org/debian/dists/${codename}/${component}/source/Sources.gz`;
-    try {
-      const response = await axios.get<ArrayBuffer>(url, {
-        responseType: 'arraybuffer',
-        timeout: 60000,
-      });
-      const raw = gunzipSync(Buffer.from(response.data)).toString('utf-8');
-      results.push(...parseSourcesFile(raw));
-    } catch (err) {
-      if (axios.isAxiosError(err) && err.response?.status === 404) {
-        logger.warn({ majorVersion, component, url }, 'Debian Sources component not published for this suite, skipping');
-        continue;
+    let published = false;
+    for (const mirror of MIRRORS) {
+      const url = `${mirror}/dists/${codename}/${component}/source/Sources.gz`;
+      try {
+        const response = await axios.get<ArrayBuffer>(url, {
+          responseType: 'arraybuffer',
+          timeout: 60000,
+        });
+        const raw = gunzipSync(Buffer.from(response.data)).toString('utf-8');
+        results.push(...parseSourcesFile(raw));
+        published = true;
+        break;
+      } catch (err) {
+        if (axios.isAxiosError(err) && err.response?.status === 404) continue;
+        throw new Error(`Debian ${majorVersion} (${codename}) ${component}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
       }
-      throw new Error(`Debian ${majorVersion} (${codename}) ${component}: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+    }
+    if (!published) {
+      logger.warn({ majorVersion, component }, 'Debian Sources component not published for this suite, skipping');
     }
   }
 
