@@ -75,6 +75,7 @@
     "migrate:normalize-osv-severity": "node dist/scripts/migrate-normalize-osv-severity.js",
     "migrate:fill-master-published-at": "node dist/scripts/migrate-fill-master-published-at.js",
     "migrate:reparse-pan-advisories": "node dist/scripts/migrate-reparse-pan-advisories.js",
+    "migrate:remove-retired-osv-mal-job": "node dist/scripts/migrate-remove-retired-osv-mal-job.js",
     "validate:nginx": "node dist/scripts/validate-nginx.js",
     "validate:tomcat": "node dist/scripts/validate-tomcat.js",
     "validate:apache": "node dist/scripts/validate-apache.js",

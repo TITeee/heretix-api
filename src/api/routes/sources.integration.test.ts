@@ -41,6 +41,8 @@ describe('GET /api/v1/sources/status', () => {
         { source: 'osv-npm', enabled: true },
         { source: 'osv-PyPI', enabled: false },
         { source: 'epss', enabled: false },
+        // The retired malicious-packages job's setting, left On by an older version: not an ecosystem.
+        { source: 'osv-mal', enabled: true },
       ],
     });
     await run('nvd', 'completed', 30);
