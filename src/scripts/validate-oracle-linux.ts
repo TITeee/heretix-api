@@ -44,7 +44,7 @@
  */
 import 'dotenv/config';
 import axios from 'axios';
-import { compareRpmVersions } from '../utils/rpm-version.js';
+import { compareRpmVersions, stripRpmEpoch } from '../utils/rpm-version.js';
 import { OracleLinuxFetcher } from '../worker/oracle-linux-fetcher.js';
 import { moduleFixApplies } from '../utils/search-helpers.js';
 import {
@@ -130,7 +130,9 @@ function expectedCVEsRpm(product: string, vendor: string, version: string, index
     // (moduleFixApplies(), search-helpers.ts), as in lib/accuracy-sweep.ts.
     if (!moduleFixApplies(e.versionEnd, version)) continue;
     if (compareRpmVersions(version, e.versionEnd) >= 0) continue;
-    if (e.versionStart && compareRpmVersions(version, e.versionStart) < 0) continue;
+    // versionStart is an epoch-less module-stream floor ("20.0"): compare it without the
+    // query's epoch, as matchesRpmVersionRange() does, or nodejs 1:18.x passes nodejs:20's floor.
+    if (e.versionStart && compareRpmVersions(stripRpmEpoch(version), e.versionStart) < 0) continue;
     result.add(e.cveId.toUpperCase());
   }
   return result;
