@@ -36,6 +36,17 @@ describe('importDebianSourceMappings', () => {
     expect(await mappingOf('Debian:13', 'dmsetup')).toEqual({ sourceName: 'lvm2' });
   });
 
+  it('reads a suite that moved to the archive mirror from there', async () => {
+    await seedEcosystems(['Debian:10']);
+    vi.spyOn(axios, 'get').mockImplementation(async (url: string) => {
+      if (url.startsWith('https://archive.debian.org/') && url.includes('/main/')) return sources('lvm2', ['lvm2', 'dmsetup']);
+      throw notFound();
+    });
+
+    expect(await importDebianSourceMappings()).toEqual({ updated: 1 });
+    expect(await mappingOf('Debian:10', 'dmsetup')).toEqual({ sourceName: 'lvm2' });
+  });
+
   it('fails when a component cannot be fetched, after refreshing the other releases', async () => {
     await seedEcosystems(['Debian:12', 'Debian:13']);
     vi.spyOn(axios, 'get').mockImplementation(async (url: string) => {
