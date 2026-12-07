@@ -47,8 +47,16 @@ type Row = {
   fetchFailed: number | null;
 };
 
+/**
+ * The retired job that read ossf/malicious-packages. Its setting can outlive it in a database
+ * where it was switched on (removed by scripts/migrate-remove-retired-osv-mal-job.ts); it is
+ * not an OSV ecosystem.
+ */
+export const RETIRED_OSV_MAL_SOURCE = 'osv-mal';
+
 /** The OSV jobs are created per ecosystem when one is added (switched on). */
-const isOsvJob = (source: string) => source.startsWith('osv-') && !source.startsWith('osv-full-') && source !== 'osv-delta';
+const isOsvJob = (source: string) =>
+  source.startsWith('osv-') && !source.startsWith('osv-full-') && source !== 'osv-delta' && source !== RETIRED_OSV_MAL_SOURCE;
 
 export function stateOf(row: Pick<Row, 'lastSuccessAt' | 'lastStatus'> | undefined, staleAfterMs: number, now: Date): SourceState {
   if (row?.lastStatus === 'failed') return 'failed';
