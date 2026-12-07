@@ -72,6 +72,24 @@ pnpm validate:oracle-linux    # sweep mode: every Oracle Linux package (capped a
 
 | Product | Boundary points tested | TP | Precision | Recall | F1 |
 |---|---:|---:|---:|---:|---:|
+| Red Hat (RHEL 8+9) | 34,596 | 12,817,048 | 100.00% | 99.20% | 99.60% |
+| Oracle Linux | 38,698 | 4,122,456 | 99.96% | 99.42% | 99.69% |
+
+*Re-measured 2026-12-07 against the same database with the search code before and after the module-build fix (#200), which stops a module stream's fix from matching a package installed outside any module (`moduleFixApplies()`, `search-helpers.ts`):*
+
+| Product | Search code | Points with no FP/FN | FP | FN | Precision | Recall | F1 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Red Hat (RHEL 8+9) | before #200 | 32,186 | 24,346 | 102,905 | 99.81% | 99.20% | 99.51% |
+| Red Hat (RHEL 8+9) | after #200 | 33,187 | 0 | 102,905 | 100.00% | 99.20% | 99.60% |
+| Oracle Linux | before #200 | 37,161 | 9,058 | 24,215 | 99.78% | 99.42% | 99.60% |
+| Oracle Linux | after #200 | 37,555 | 1,448 | 24,215 | 99.96% | 99.42% | 99.69% |
+
+*Both sweeps' ground truth now applies the same rule (`expectedCVEsRpm()` in `lib/accuracy-sweep.ts` and in `validate-oracle-linux.ts`); without it, every correct exclusion counted as a false negative. The fix removed false positives only: the false negatives are the same before and after. The point counts are lower than in the earlier runs below because, since 2026-09-05, the sweeps test one package per group of siblings with identical fixed versions (kernel-rt, kernel-rt-core, ...; `dedupeSiblingProducts()`); the remaining false negatives have not been broken down yet.*
+
+*Earlier runs:*
+
+| Product | Boundary points tested | TP | Precision | Recall | F1 |
+|---|---:|---:|---:|---:|---:|
 | Red Hat (RHEL 8+9) | 107,118 | 42,290,911 | 99.99% | 99.98% | 99.99% |
 | Oracle Linux | 148,699 | 11,013,762 | 98.71% | 99.70% | 99.21% |
 
@@ -235,14 +253,14 @@ pnpm validate:almalinux-redhat almalinux   # one distro only
 
 | Distro | Major | Non-module coverage | Non-module agreement | Module coverage | Module agreement |
 |---|---|---:|---:|---:|---:|
-| AlmaLinux | 8 | 97% | 97% | 56% | 87% |
-| AlmaLinux | 9 | 92% | 90% | 87% | 78% |
-| AlmaLinux | 10 | 97% | 90% | n/a (RHEL 10 has no modules) | n/a |
-| Rocky Linux | 8 | 74% | 88% | 54% | 87% |
-| Rocky Linux | 9 | 69% | 91% | 46% | 83% |
-| Rocky Linux | 10 | 67% | 92% | n/a | n/a |
+| AlmaLinux | 8 | 93% | 97% | 57% | 92% |
+| AlmaLinux | 9 | 97% | 91% | 86% | 88% |
+| AlmaLinux | 10 | 97% | 88% | n/a (RHEL 10 has no modules) | n/a |
+| Rocky Linux | 8 | 69% | 98% | 54% | 89% |
+| Rocky Linux | 9 | 66% | 93% | 43% | 87% |
+| Rocky Linux | 10 | 65% | 94% | n/a | n/a |
 
-*Measured 2026-11-26.* Modular packages (php, nodejs, ... — RHEL 8/9 AppStream only, dropped in RHEL 10) need dedicated matching (`matchesBorrowedModuleBuild()` in `search-helpers.ts`): AlmaLinux and Rocky each assign their own independent module build+hash counter after the stream tag (`module_el9.2.0+24+9207bbc0` vs Red Hat's own `module+el9.2.0+17911+b059dfc2`), not numerically comparable across vendors, and Red Hat republishes several parallel module streams (nodejs:14/16/18, ...) under the same package name in one point release — only a row sharing the query's own stream tag is even a candidate. Module coverage runs lower than non-module: AlmaLinux/Rocky sometimes ship a fix in an earlier point release than any Red Hat row shares a stream tag with yet (same phenomenon as the point-release gap below, per module stream instead of per package) — that case returns no row at all rather than a wrong one, costing coverage, not a false "still unfixed".
+*Measured 2026-12-07, after the module-build fix (#200). On the same database, the search code before it agreed on modules at 87% (AlmaLinux 8), 79% (AlmaLinux 9), 87% (Rocky 8) and 87% (Rocky 9): a module stream's fix had kept flagging the same package built outside the module. First measured 2026-11-26.* Modular packages (php, nodejs, ... — RHEL 8/9 AppStream only, dropped in RHEL 10) need dedicated matching (`matchesBorrowedModuleBuild()` in `search-helpers.ts`): AlmaLinux and Rocky each assign their own independent module build+hash counter after the stream tag (`module_el9.2.0+24+9207bbc0` vs Red Hat's own `module+el9.2.0+17911+b059dfc2`), not numerically comparable across vendors, and Red Hat republishes several parallel module streams (nodejs:14/16/18, ...) under the same package name in one point release — only a row sharing the query's own stream tag is even a candidate. Module coverage runs lower than non-module: AlmaLinux/Rocky sometimes ship a fix in an earlier point release than any Red Hat row shares a stream tag with yet (same phenomenon as the point-release gap below, per module stream instead of per package) — that case returns no row at all rather than a wrong one, costing coverage, not a false "still unfixed".
 
 Finding this also surfaced a latent bug in `matchesRpmVersionRange()` itself, affecting native Red Hat/Oracle Linux matching too, not just this borrowed path: its `versionStart` floor (a bare, epoch-less module-stream label such as `"16.0"`) was compared directly against an epoch-bearing installed version, letting the epoch alone decide the comparison before the stream digits were ever read — an installed `nodejs:16` build (epoch 1) numerically "passed" the unrelated `nodejs:18` stream's floor (epoch 0) on the epoch difference alone. Fixed by stripping the query's own epoch before this one comparison (`stripRpmEpoch()` in `rpm-version.ts`).
 

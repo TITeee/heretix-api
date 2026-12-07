@@ -46,6 +46,7 @@ import 'dotenv/config';
 import axios from 'axios';
 import { compareRpmVersions } from '../utils/rpm-version.js';
 import { OracleLinuxFetcher } from '../worker/oracle-linux-fetcher.js';
+import { moduleFixApplies } from '../utils/search-helpers.js';
 import {
   aggregateSweep, printSweepReport, filterBySource, diffSets,
   mapWithConcurrency, queryAllPages, bumpRpmVersion, dedupeSiblingProducts,
@@ -125,6 +126,9 @@ function indexByProductAndVendor(
 function expectedCVEsRpm(product: string, vendor: string, version: string, index: Map<string, RpmFixEntry[]>): Set<string> {
   const result = new Set<string>();
   for (const e of index.get(`${product} ${vendor}`) ?? []) {
+    // A module stream's fix does not reach a build installed outside any module
+    // (moduleFixApplies(), search-helpers.ts), as in lib/accuracy-sweep.ts.
+    if (!moduleFixApplies(e.versionEnd, version)) continue;
     if (compareRpmVersions(version, e.versionEnd) >= 0) continue;
     if (e.versionStart && compareRpmVersions(version, e.versionStart) < 0) continue;
     result.add(e.cveId.toUpperCase());

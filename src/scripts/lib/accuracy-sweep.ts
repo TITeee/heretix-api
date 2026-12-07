@@ -1,5 +1,6 @@
 import { compareRpmVersions } from '../../utils/rpm-version.js';
 import { normalizeVersion } from '../../utils/version.js';
+import { moduleFixApplies } from '../../utils/search-helpers.js';
 
 /**
  * Shared helpers for the validate-*.ts accuracy scripts' boundary-value sweep mode.
@@ -182,6 +183,10 @@ export function indexByProduct(
 export function expectedCVEsRpm(product: string, version: string, index: Map<string, RpmFixEntry[]>): Set<string> {
   const result = new Set<string>();
   for (const e of index.get(product) ?? []) {
+    // A module stream's fix does not reach a build installed outside any module
+    // (moduleFixApplies(), search-helpers.ts): perl-Pod-Escapes 1:1.07-395.el8 is
+    // not updated by the perl:5.30 stream's 1:1.07-396.module+el8... .
+    if (!moduleFixApplies(e.versionEnd, version)) continue;
     if (compareRpmVersions(version, e.versionEnd) >= 0) continue;
     if (e.versionStart && compareRpmVersions(version, e.versionStart) < 0) continue;
     result.add(e.cveId.toUpperCase());
