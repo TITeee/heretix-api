@@ -15,7 +15,9 @@ describe('expectedCVEsRpm', () => {
     ]);
 
     expect(expectedCVEsRpm('postgresql', '13.7-1.el9_0', index)).toEqual(new Set());
-    expect(expectedCVEsRpm('postgresql', '18.3-1.el9_8', index)).toEqual(new Set(['CVE-2026-6575']));
+    expect(expectedCVEsRpm('postgresql', '18.3-1.module+el9.8.0', index)).toEqual(new Set(['CVE-2026-6575']));
+    // A build outside any module is not updated by the stream's fix (moduleFixApplies()).
+    expect(expectedCVEsRpm('postgresql', '18.3-1.el9_8', index)).toEqual(new Set());
   });
 
   it('still expects a match with no versionStart at all (bare row, matches matchesRpmVersionRange)', () => {
