@@ -200,6 +200,11 @@ export class RedHatFetcher implements AdvisoryFetcher {
     return true;
   }
 
+  // The RHEL 8 and RHEL 9 jobs share this source, and an RHSA can fix both releases.
+  vendorScope(): string {
+    return `red-hat-${this.majorVersion}`;
+  }
+
   async fetch(): Promise<NormalizedAdvisory[]> {
     logger.info({ url: this.feedUrl }, 'Downloading Red Hat OVAL feed');
 

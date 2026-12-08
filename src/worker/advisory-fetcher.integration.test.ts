@@ -296,3 +296,44 @@ describe('runAdvisoryFetcher — stale-advisory pruning', () => {
     expect(await prisma.vulnerability.findUnique({ where: { advisoryId: STALE } })).not.toBeNull();
   });
 });
+
+describe('runAdvisoryFetcher — one source, one vendor per fetcher (Red Hat per release)', () => {
+  const rhsa = (externalId: string, ...majors: string[]) => makeAdvisory({
+    externalId,
+    cveId: 'CVE-2024-20918',
+    affectedProducts: majors.map((m) => ({ vendor: `red-hat-${m}`, product: 'java-1.8.0-openjdk', versionEnd: `1:1.8.0.402.b06-2.el${m}` })),
+  });
+  const release = (major: string, advisories: NormalizedAdvisory[]): AdvisoryFetcher => ({
+    ...fakeFetcher('red-hat', advisories), vendorScope: () => `red-hat-${major}`,
+  });
+  const vendorsOf = async (externalId: string) => (await prisma.advisoryAffectedProduct.findMany({
+    where: { advisory: { externalId } }, select: { vendor: true },
+  })).map((r) => r.vendor).sort();
+
+  beforeEach(async () => {
+    await resetDb();
+  });
+
+  it("keeps the other release's rows of an advisory both releases list", async () => {
+    await runAdvisoryFetcher(release('8', [rhsa('RHSA-2024:0265/CVE-2024-20918', '8')]));
+    await runAdvisoryFetcher(release('9', [rhsa('RHSA-2024:0265/CVE-2024-20918', '9')]));
+    expect(await vendorsOf('RHSA-2024:0265/CVE-2024-20918')).toEqual(['red-hat-8', 'red-hat-9']);
+
+    // Re-running one release replaces its own rows only.
+    await runAdvisoryFetcher(release('8', [rhsa('RHSA-2024:0265/CVE-2024-20918', '8')]));
+    expect(await vendorsOf('RHSA-2024:0265/CVE-2024-20918')).toEqual(['red-hat-8', 'red-hat-9']);
+  });
+
+  it("prunes only the advisories of its own release, and only its rows of a shared one", async () => {
+    await runAdvisoryFetcher(release('8', [rhsa('RHSA-1', '8'), rhsa('RHSA-SHARED', '8'), rhsa('RHSA-ONLY8', '8')]));
+    await runAdvisoryFetcher(release('9', [rhsa('RHSA-SHARED', '9'), rhsa('RHSA-ONLY9', '9')]));
+
+    // RHEL 8 drops the shared advisory and RHSA-ONLY8.
+    await runAdvisoryFetcher(release('8', [rhsa('RHSA-1', '8')]));
+
+    expect(await vendorsOf('RHSA-SHARED')).toEqual(['red-hat-9']);
+    expect(await missingRunCountOf('RHSA-ONLY8')).toBe(1);
+    // RHEL 9's own advisory is not RHEL 8's to count as missing.
+    expect(await missingRunCountOf('RHSA-ONLY9')).toBe(0);
+  });
+});
