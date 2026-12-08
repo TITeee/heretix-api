@@ -28,6 +28,7 @@ import {
   orderByEncoding,
   isRpmStyleOsvDistro,
   isAdvisoryOnlyEcosystem,
+  isProductEcosystem,
   cnaVersionWhere,
   buildAliases,
   filterBySeverity,
@@ -193,6 +194,18 @@ describe('isAdvisoryOnlyEcosystem', () => {
   it('does not mistake real ecosystems for it', () => {
     for (const eco of ['npm', 'PyPI', 'Debian:12', 'Red Hat:9', 'Alpine:v3.20', '', 'advisories', 'Advisory']) {
       expect(isAdvisoryOnlyEcosystem(eco), eco).toBe(false);
+    }
+  });
+});
+
+describe('isProductEcosystem', () => {
+  it('recognizes the sentinel heretix-cli sends for a product outside any package manager', () => {
+    expect(isProductEcosystem('product')).toBe(true);
+  });
+
+  it('does not mistake real ecosystems or the advisory sentinel for it', () => {
+    for (const eco of ['npm', 'PyPI', 'advisory', '', 'Product', 'products', undefined]) {
+      expect(isProductEcosystem(eco), String(eco)).toBe(false);
     }
   });
 });

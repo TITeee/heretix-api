@@ -1077,6 +1077,26 @@ describe('GET /api/v1/vulnerabilities/search with a product catalog name', () =>
     expect(found).toEqual(['CVE-2026-8015']);
     expect(res.json().results[0]).toMatchObject({ total: 1, truncated: false });
   });
+
+  it('searches a product found outside any package manager (ecosystem "product") in NVD and the CVE records', async () => {
+    await seedNvd('CVE-2026-8017', [{ vendor: 'python', packageName: 'python' }]);
+    await seedCna('CVE-2026-8018', 'Python Software Foundation', 'CPython');
+    // A CVE record's row is matched by its version range (an open one matches nothing).
+    await prisma.cnaAffectedProduct.updateMany({
+      where: { product: 'CPython' },
+      data: { versionStart: '3.12.0', versionStartInt: normalizeVersion('3.12.0'), versionEnd: '3.12.11', versionEndInt: normalizeVersion('3.12.11') },
+    });
+    await seedNvd('CVE-2026-8019', [{ vendor: 'nodejs', packageName: 'node.js' }]);
+
+    expect(await ids('package=Python&version=3.12.4&ecosystem=product')).toEqual(['CVE-2026-8017', 'CVE-2026-8018']);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/v1/vulnerabilities/search/batch',
+      headers: { 'x-api-key': API_KEY },
+      payload: { packages: [{ package: 'Node.js', version: '20.11.1', ecosystem: 'product' }] },
+    });
+    expect((res.json().results[0].vulnerabilities as { externalId: string }[]).map((v) => v.externalId)).toEqual(['CVE-2026-8019']);
+  });
 });
 
 describe('GET /api/v1/catalog', () => {
