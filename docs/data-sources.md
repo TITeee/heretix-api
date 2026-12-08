@@ -106,7 +106,7 @@ An entry names its pairs exactly:
 | `cna` | The CVE records' `vendors` (they spell one vendor several ways) and `products` |
 | `aliases`, `versionHint` | Other names to find it by; a version as the vendor writes it |
 
-A search whose `package` is an entry's exact name asks only NVD and the CVE records, for exactly those pairs (see [Searching by a catalog name](api.md#searching-by-a-catalog-name)). Any other name is searched as before.
+A search whose `package` is an entry's exact name asks only NVD and the CVE records, for exactly those pairs (see [Searching by a catalog name](api.md#searching-by-a-catalog-name)). Any other name is searched as before. heretix-cli reports a runtime it finds outside any package manager (Node.js or Python built from source under `/usr/local`) by its entry's name with `ecosystem=product`, which searches the same way.
 
 The catalog covers products NVD and the CVE records cover. A product with its own vendor-advisory fetcher is picked from the Advisory list, which searches those advisories only; the two are not merged so that where a result comes from stays visible.
 

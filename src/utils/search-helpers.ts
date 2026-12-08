@@ -517,6 +517,18 @@ export function isAdvisoryOnlyEcosystem(eco: string): boolean {
   return eco === ADVISORY_ONLY_ECOSYSTEM;
 }
 
+// Not a real ecosystem either: heretix-cli sends this for a product it found outside any
+// package manager (Node.js or Python built from source under /usr/local), named as its
+// catalog entry ("Node.js", "Python"). Such a product is searched in NVD and the CVE records
+// by its name alone. Sent as an ecosystem it would match nothing in NVD (searchNVD() filters
+// on it), and OSV and the vendor advisories know these products under other meanings (npm's
+// "node" package), so neither is asked.
+const PRODUCT_ECOSYSTEM = 'product';
+
+export function isProductEcosystem(eco: string | undefined): boolean {
+  return eco === PRODUCT_ECOSYSTEM;
+}
+
 /**
  * Version filter for CnaAffectedProduct, mirroring searchAdvisory()'s.
  *

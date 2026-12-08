@@ -67,6 +67,7 @@ curl -H "x-api-key: $API_KEY" \
 | `Red Hat:<major>` / `Oracle Linux:<major>` | **Vendor advisory only** (OVAL / VEX) | RPM (`rpmvercmp`) against the advisory's `versionEnd` | OSV has no Red Hat or Oracle Linux ecosystem |
 | Other distros (`Ubuntu:*`, `Debian:*`, `Alpine:*`, `AlmaLinux:*`, `Rocky Linux:*`) | **OSV only** | Exact match against the enumerated affected versions, then a dpkg range comparison for Ubuntu/Debian/Alpine when no list matches | Distro data means "needs a patched build", not an upstream version range |
 | `advisory` | **Vendor advisories only** | Each advisory's own version fields | Excludes NVD/OSV noise when searching appliances and vendor products |
+| `product` | **NVD + CVE records (CNA)** | semver range | A product found outside any package manager (Node.js or Python built from source), named as its catalog entry (`Node.js`, `Python`); OSV and the vendor advisories know these names in other meanings (npm's `node`) |
 | Not specified | OSV (distro ecosystems excluded) + NVD + vendor advisories (RPM module-stream rows excluded) | semver range | Best for names not tied to one ecosystem (`openssl`, `FortiOS`) |
 
 The distro version suffix is optional: `ecosystem=Ubuntu` matches every Ubuntu release by prefix, and `ecosystem=Ubuntu:22.04:LTS` narrows it to one. Distro ecosystems compare distro-format versions (`5.2.4-1ubuntu1`, `1.0.8-8.el9`), so an upstream version such as `5.2.4` will not match.

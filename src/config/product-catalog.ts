@@ -295,6 +295,17 @@ export const CATALOG_ENTRIES: CatalogEntry[] = [
     cna: [{ vendors: ['nodejs', 'NodeJS'], products: ['node', 'Node', 'nodejs'] }],
   },
   {
+    // The interpreter itself (CPython), not a PyPI package: a Python built from source under
+    // /usr/local, as the official python images are, which no package manager lists.
+    id: 'python', name: 'Python', vendor: 'Python Software Foundation', product: 'CPython', category: 'middleware',
+    aliases: ['cpython'], versionHint: '3.12.4',
+    nvd: [
+      { vendor: 'python', products: ['python'] },
+      { vendor: 'python_software_foundation', products: ['python'] },
+    ],
+    cna: [{ vendors: ['Python Software Foundation'], products: ['CPython'] }],
+  },
+  {
     id: 'kubernetes', name: 'Kubernetes', vendor: 'Kubernetes', product: 'Kubernetes', category: 'middleware',
     aliases: [], versionHint: '1.29.2',
     nvd: [{ vendor: 'kubernetes', products: ['kubernetes'] }],

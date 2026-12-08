@@ -28,6 +28,7 @@ import {
   isRpmStyleOsvDistro,
   isLanguageEcosystem,
   isAdvisoryOnlyEcosystem,
+  isProductEcosystem,
   cnaVersionWhere,
   normalizeEcosystem,
   rpmAdvisoryVendor,
@@ -1052,14 +1053,18 @@ async function searchAllVulnerabilities(
 
     const [osvResults, nvdResults, advisoryResults, cnaResults] = isWordPress
       ? [[], [], await searchAdvisory(packageName, version, WORDPRESS_VENDOR), []]
-      : await Promise.all([
-        isCatalog ? Promise.resolve([]) : searchOSV(packageName, version, versionInt, normalizedEcosystem, source),
-        isDistro || isLanguage ? Promise.resolve([]) : searchNVD(packageName, version, versionInt, normalizedEcosystem),
-        isCatalog ? Promise.resolve([]) : rpmVendor
-          ? searchAdvisoryRpm(packageName, version, rpmVendor, isModuleBuild, keepsRedHatRebuild(normalizedEcosystem))
-          : (isDistro || isLanguage ? Promise.resolve([]) : searchAdvisory(packageName, version)),
-        isDistro || isLanguage || isAdvisoryOnly ? Promise.resolve([]) : searchCna(packageName, version),
-      ]);
+      : isProductEcosystem(normalizedEcosystem)
+        // A product outside any package manager (isProductEcosystem()): NVD and the CVE records
+        // by name, with no ecosystem to filter NVD on.
+        ? await Promise.all([[], searchNVD(packageName, version, versionInt, undefined), [], searchCna(packageName, version)])
+        : await Promise.all([
+          isCatalog ? Promise.resolve([]) : searchOSV(packageName, version, versionInt, normalizedEcosystem, source),
+          isDistro || isLanguage ? Promise.resolve([]) : searchNVD(packageName, version, versionInt, normalizedEcosystem),
+          isCatalog ? Promise.resolve([]) : rpmVendor
+            ? searchAdvisoryRpm(packageName, version, rpmVendor, isModuleBuild, keepsRedHatRebuild(normalizedEcosystem))
+            : (isDistro || isLanguage ? Promise.resolve([]) : searchAdvisory(packageName, version)),
+          isDistro || isLanguage || isAdvisoryOnly ? Promise.resolve([]) : searchCna(packageName, version),
+        ]);
 
     const fixOrder: VersionOrder = normalizedEcosystem && isDpkgStyleDistro(normalizedEcosystem)
       ? compareDpkgVersions
