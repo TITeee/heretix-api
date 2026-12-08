@@ -20,6 +20,21 @@ describe('expectedCVEsRpm', () => {
     expect(expectedCVEsRpm('postgresql', '18.3-1.el9_8', index)).toEqual(new Set());
   });
 
+  it("compares the floor without the query's epoch", () => {
+    // nodejs carries epoch 1, the stream floor none: 1:18.x is below nodejs:20's "20.0".
+    const index = indexByProduct([
+      {
+        cveId: 'CVE-2024-21890',
+        affectedProducts: [
+          { product: 'nodejs', versionStart: '20.0', versionEnd: '1:20.11.1-1.module+el9.3.0+21385+bac43d5a' },
+        ],
+      },
+    ]);
+
+    expect(expectedCVEsRpm('nodejs', '1:18.12.1-1.module+el9.1.0.z+17326+318294bb', index)).toEqual(new Set());
+    expect(expectedCVEsRpm('nodejs', '1:20.10.0-1.module+el9.3.0+20000+aaaaaaaa', index)).toEqual(new Set(['CVE-2024-21890']));
+  });
+
   it('still expects a match with no versionStart at all (bare row, matches matchesRpmVersionRange)', () => {
     const index = indexByProduct([
       {

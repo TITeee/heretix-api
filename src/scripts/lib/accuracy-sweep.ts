@@ -1,4 +1,4 @@
-import { compareRpmVersions } from '../../utils/rpm-version.js';
+import { compareRpmVersions, stripRpmEpoch } from '../../utils/rpm-version.js';
 import { normalizeVersion } from '../../utils/version.js';
 import { moduleFixApplies } from '../../utils/search-helpers.js';
 
@@ -188,7 +188,9 @@ export function expectedCVEsRpm(product: string, version: string, index: Map<str
     // not updated by the perl:5.30 stream's 1:1.07-396.module+el8... .
     if (!moduleFixApplies(e.versionEnd, version)) continue;
     if (compareRpmVersions(version, e.versionEnd) >= 0) continue;
-    if (e.versionStart && compareRpmVersions(version, e.versionStart) < 0) continue;
+    // versionStart is an epoch-less module-stream floor ("20.0"): compare it without the
+    // query's epoch, as matchesRpmVersionRange() does, or nodejs 1:18.x passes nodejs:20's floor.
+    if (e.versionStart && compareRpmVersions(stripRpmEpoch(version), e.versionStart) < 0) continue;
     result.add(e.cveId.toUpperCase());
   }
   return result;
