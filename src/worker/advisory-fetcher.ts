@@ -76,6 +76,14 @@ export interface AdvisoryFetcher {
    * and fail the whole run, e.g. nginx/apache) have nothing to report here.
    */
   fetchFailedCount?(): number;
+  /**
+   * The one vendor this instance writes into affectedProducts, when other instances
+   * of the same source write other vendors' rows under the same advisory ids. Red
+   * Hat's RHEL 8 and RHEL 9 feeds are read by two jobs under one source, and one
+   * RHSA can fix both releases: each job then replaces and prunes only its own
+   * release's rows, where it would otherwise delete the other release's.
+   */
+  vendorScope?(): string;
 }
 
 // ─── Import Functions ─────────────────────────────────────────
@@ -84,7 +92,11 @@ export interface AdvisoryFetcher {
  * Save advisory data to the AdvisoryVulnerability table
  * Vendor is identified by the source field
  */
-export async function importAdvisoryData(adv: NormalizedAdvisory, source: string): Promise<'inserted' | 'updated'> {
+export async function importAdvisoryData(
+  adv: NormalizedAdvisory,
+  source: string,
+  vendorScope?: string,
+): Promise<'inserted' | 'updated'> {
   logger.info({ externalId: adv.externalId, source }, 'Importing advisory');
 
   return prisma.$transaction(async (tx) => {
@@ -202,8 +214,10 @@ export async function importAdvisoryData(adv: NormalizedAdvisory, source: string
 
     if (existing && adv.keepAffectedProducts) return 'updated';
 
-    // Delete existing affected products
-    await tx.advisoryAffectedProduct.deleteMany({ where: { advisoryId: advisory.id } });
+    // Delete existing affected products (only this fetcher's vendor's: see vendorScope())
+    await tx.advisoryAffectedProduct.deleteMany({
+      where: { advisoryId: advisory.id, ...(vendorScope ? { vendor: vendorScope } : {}) },
+    });
 
     // One insert for the whole advisory rather than one per product: a single
     // vendor advisory routinely carries hundreds of rows, and every one of
@@ -254,7 +268,11 @@ const PRUNE_THRESHOLD = 3;
  * advisory (advisoryId-keyed, no cveId/osvId — see importAdvisoryData) and
  * no other AdvisoryVulnerability still references it.
  */
-async function pruneStaleAdvisories(source: string, seenExternalIds: Set<string>): Promise<{ deleted: number; warned: number }> {
+async function pruneStaleAdvisories(
+  source: string,
+  seenExternalIds: Set<string>,
+  vendorScope?: string,
+): Promise<{ deleted: number; warned: number }> {
   // Diff in application code rather than a SQL `externalId NOT IN (...)` —
   // large full-snapshot sources (Red Hat, Oracle Linux) can have tens of
   // thousands of seen externalIds in one run, and binding that many
@@ -262,7 +280,8 @@ async function pruneStaleAdvisories(source: string, seenExternalIds: Set<string>
   // (Prisma P2029). A plain per-source SELECT has exactly one parameter
   // regardless of table size.
   const existing = await prisma.advisoryVulnerability.findMany({
-    where: { source },
+    // With a vendor scope, only the advisories that hold this fetcher's rows are its own.
+    where: { source, ...(vendorScope ? { affectedProducts: { some: { vendor: vendorScope } } } : {}) },
     select: {
       id: true,
       externalId: true,
@@ -277,6 +296,18 @@ async function pruneStaleAdvisories(source: string, seenExternalIds: Set<string>
   let warned = 0;
 
   for (const row of missing) {
+    // Another release still lists this advisory: only this release's rows go, at once.
+    // Its runs keep the advisory's miss counter at zero, so the count could not be used.
+    if (vendorScope) {
+      const others = await prisma.advisoryAffectedProduct.count({
+        where: { advisoryId: row.id, vendor: { not: vendorScope } },
+      });
+      if (others > 0) {
+        await prisma.advisoryAffectedProduct.deleteMany({ where: { advisoryId: row.id, vendor: vendorScope } });
+        logger.warn({ source, externalId: row.externalId, vendor: vendorScope }, 'Removed rows of an advisory no longer listed for this vendor');
+        continue;
+      }
+    }
     if (row.missingRunCount + 1 < PRUNE_THRESHOLD) {
       await prisma.advisoryVulnerability.update({
         where: { id: row.id },
@@ -324,7 +355,8 @@ export async function runAdvisoryFetcher(fetcher: AdvisoryFetcher): Promise<{
   pruned: number;
 }> {
   const source = fetcher.source();
-  logger.info({ source }, 'Running advisory fetcher');
+  const vendorScope = fetcher.vendorScope?.();
+  logger.info({ source, vendorScope }, 'Running advisory fetcher');
 
   const advisories = await fetcher.fetch();
   // Distinct from `failed` below: this counts items the fetcher itself
@@ -338,7 +370,7 @@ export async function runAdvisoryFetcher(fetcher: AdvisoryFetcher): Promise<{
 
   for (const adv of advisories) {
     try {
-      const result = await importAdvisoryData(adv, source);
+      const result = await importAdvisoryData(adv, source, vendorScope);
       if (result === 'inserted') inserted++; else updated++;
     } catch (err) {
       failed++;
@@ -370,7 +402,7 @@ export async function runAdvisoryFetcher(fetcher: AdvisoryFetcher): Promise<{
     );
   } else if (fetcher.isCompleteSnapshot()) {
     const seenIds = new Set(advisories.map(a => a.externalId));
-    ({ deleted: pruned } = await pruneStaleAdvisories(source, seenIds));
+    ({ deleted: pruned } = await pruneStaleAdvisories(source, seenIds, vendorScope));
   }
 
   if (fetchFailed > 0) {
