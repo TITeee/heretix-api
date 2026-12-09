@@ -72,10 +72,17 @@ pnpm validate:oracle-linux    # sweep mode: every Oracle Linux package (capped a
 
 | Product | Boundary points tested | TP | Precision | Recall | F1 |
 |---|---:|---:|---:|---:|---:|
-| Red Hat (RHEL 8+9) | 34,596 | 12,817,048 | 100.00% | 99.20% | 99.60% |
-| Oracle Linux | 38,698 | 4,122,456 | 99.96% | 99.42% | 99.69% |
+| Red Hat (RHEL 8+9) | 34,677 | 13,060,186 | 100.00% | 100.00% | 100.00% |
+| Oracle Linux | 38,695 | 4,843,975 | 99.97% | 100.00% | 99.99% |
 
-*Re-measured 2026-12-07 against the same database with the search code before and after the module-build fix (#200), which stops a module stream's fix from matching a package installed outside any module (`moduleFixApplies()`, `search-helpers.ts`):*
+*Measured 2026-12-09 with v0.11.0, right after importing each feed (`import:redhat`, `import:oracle-linux`), so the database and the live feed the ground truth is built from hold the same advisories. RHEL: no false positive or false negative at any of the 34,677 points. Oracle Linux: 1,441 false positives, no false negative. Two changes since the 2026-12-07 figures below closed the false negatives:*
+
+1. *#210: the RHEL 8 and RHEL 9 jobs share the source `red-hat`, and each replaced all of a shared advisory's rows (249 RHSAs cover both releases), so the job that ran last removed the other release's. Each job now replaces only its own release's rows.*
+2. *#211: both sweeps' ground truth compared a module stream's floor (`versionStart`, written without an epoch) with the queried version including its epoch (`1:20.11.1`), so it expected nothing for every epoch'd module package, while the search strips the epoch first (`stripRpmEpoch()`).*
+
+*A sweep run against an older import counts every advisory the vendor added since as a false negative: on the same day, before re-importing, Oracle Linux gave 748,404 false negatives (Recall 84.55%) from 2,430 advisories added after the 2026-12-06 import, and RHEL 344 on 2026-12-07 from 14 advisories. Re-import first when measuring.*
+
+*Earlier, re-measured 2026-12-07 against the same database with the search code before and after the module-build fix (#200), which stops a module stream's fix from matching a package installed outside any module (`moduleFixApplies()`, `search-helpers.ts`):*
 
 | Product | Search code | Points with no FP/FN | FP | FN | Precision | Recall | F1 |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -84,7 +91,7 @@ pnpm validate:oracle-linux    # sweep mode: every Oracle Linux package (capped a
 | Oracle Linux | before #200 | 37,161 | 9,058 | 24,215 | 99.78% | 99.42% | 99.60% |
 | Oracle Linux | after #200 | 37,555 | 1,448 | 24,215 | 99.96% | 99.42% | 99.69% |
 
-*Both sweeps' ground truth now applies the same rule (`expectedCVEsRpm()` in `lib/accuracy-sweep.ts` and in `validate-oracle-linux.ts`); without it, every correct exclusion counted as a false negative. The fix removed false positives only: the false negatives are the same before and after. The point counts are lower than in the earlier runs below because, since 2026-09-05, the sweeps test one package per group of siblings with identical fixed versions (kernel-rt, kernel-rt-core, ...; `dedupeSiblingProducts()`); the remaining false negatives have not been broken down yet.*
+*Both sweeps' ground truth now applies the same rule (`expectedCVEsRpm()` in `lib/accuracy-sweep.ts` and in `validate-oracle-linux.ts`); without it, every correct exclusion counted as a false negative. The fix removed false positives only: the false negatives are the same before and after. The point counts are lower than in the earlier runs below because, since 2026-09-05, the sweeps test one package per group of siblings with identical fixed versions (kernel-rt, kernel-rt-core, ...; `dedupeSiblingProducts()`); their false negatives are explained above.*
 
 *Earlier runs:*
 
