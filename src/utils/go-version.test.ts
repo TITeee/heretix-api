@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { compareGoVersions, parseGoVersion } from './go-version.js';
+import { canonicalGoToolchainVersion, compareGoVersions, parseGoVersion } from './go-version.js';
 import { normalizeVersion } from './version.js';
 
 describe('parseGoVersion', () => {
@@ -43,5 +43,21 @@ describe('compareGoVersions', () => {
 
   it('returns null when a side is not a module version', () => {
     expect(compareGoVersions('1.13', '1.13.1')).toBeNull();
+  });
+});
+
+describe('canonicalGoToolchainVersion', () => {
+  it('writes a Go release name as OSV versions the standard library', () => {
+    expect(canonicalGoToolchainVersion('stdlib', 'go1.24.6')).toBe('1.24.6');
+    expect(canonicalGoToolchainVersion('stdlib', 'go1.24')).toBe('1.24.0');
+    expect(canonicalGoToolchainVersion('toolchain', 'go1.25rc1')).toBe('1.25.0-rc.1');
+    expect(canonicalGoToolchainVersion('stdlib', 'go1.26beta2')).toBe('1.26.0-beta.2');
+  });
+
+  it('leaves other versions and other modules alone', () => {
+    expect(canonicalGoToolchainVersion('stdlib', '1.24.6')).toBe('1.24.6');
+    expect(canonicalGoToolchainVersion('stdlib', 'v1.24.6')).toBe('v1.24.6');
+    expect(canonicalGoToolchainVersion('stdlib', 'devel')).toBe('devel');
+    expect(canonicalGoToolchainVersion('golang.org/x/net', 'go1.24.6')).toBe('go1.24.6');
   });
 });

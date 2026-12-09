@@ -92,6 +92,8 @@ Windows Server data is in beta (see [Microsoft (Windows Server)](data-sources.md
 
 Go vulnerabilities are recorded per sub-module, so search with the exact module path (see [known-issues.md](known-issues.md#go-sub-modules-need-the-exact-module-path)).
 
+Go's standard library and toolchain (`stdlib`, `toolchain`) can be searched with the release name Go itself writes: `go1.24.6` is read as `1.24.6`, `go1.24` as `1.24.0` and `go1.25rc1` as `1.25.0-rc.1`, the way OSV versions them. `1.24.6` and `v1.24.6` work as well.
+
 ### Searching by a catalog name
 
 When `package` is the exact name of a [product catalog](data-sources.md#product-catalog) entry (`Ivanti Automation`, `F5 BIG-IP`, case-sensitive) and no `ecosystem` is given, the search asks only NVD and the CVE records (CNA), for exactly the (vendor, product) pairs the entry lists: `Ivanti Automation` finds ivanti's `automation` and not nintex's, and `F5 BIG-IP` finds every BIG-IP module and model but not BIG-IP Next. OSV and the vendor advisories, which match by name alone, are not consulted. Any other name is searched as before, so `automation` still finds both vendors'.
