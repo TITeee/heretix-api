@@ -1532,3 +1532,39 @@ describe('GET /api/v1/vulnerabilities/search — aliased records without a CVE',
     expect(res.body.results[0].externalId).toBe('GHSA-6q48-6c7w-9gw2');
   });
 });
+
+describe('GET /api/v1/vulnerabilities/search — Go standard library versions', () => {
+  let app: FastifyInstance;
+  beforeAll(async () => { app = await createServer(); });
+  beforeEach(async () => { await resetDb(); });
+  afterAll(async () => { await app.close(); await prisma.$disconnect(); });
+
+  const ids = async (version: string) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/vulnerabilities/search?package=stdlib&ecosystem=Go&version=${encodeURIComponent(version)}`,
+      headers: { 'x-api-key': API_KEY },
+    });
+    return (res.json().results as { externalId: string }[]).map((r) => r.externalId);
+  };
+
+  it('reads the release names Go itself writes (go1.24.6, go1.24, go1.25rc1) as OSV versions them', async () => {
+    // As the Go vulnerability database records stdlib: per minor line, pre-releases included.
+    await importOSVData({
+      id: 'GO-2026-9001',
+      modified: '2026-01-01T00:00:00Z',
+      aliases: ['CVE-2026-90001'],
+      affected: [{
+        package: { ecosystem: 'Go', name: 'stdlib' },
+        ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.24.7' }, { introduced: '1.25.0-0' }, { fixed: '1.25.1' }] }],
+      }],
+    } as Parameters<typeof importOSVData>[0]);
+
+    for (const v of ['go1.24.6', 'v1.24.6', '1.24.6', 'go1.24', 'go1.25rc1', 'go1.25.0']) {
+      expect(await ids(v), v).toEqual(['CVE-2026-90001']);
+    }
+    for (const v of ['go1.24.7', 'go1.25.1', '1.25.1']) {
+      expect(await ids(v), v).toEqual([]);
+    }
+  });
+});

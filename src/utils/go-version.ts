@@ -60,3 +60,20 @@ export function compareGoVersions(a: string, b: string): number | null {
   }
   return Math.sign(x.pre.length - y.pre.length);
 }
+
+const GO_TOOLCHAIN = /^go(\d+)\.(\d+)(?:\.(\d+))?(?:(rc|beta)(\d+))?$/;
+
+/**
+ * The Go standard library and toolchain ("stdlib", "toolchain") as OSV's Go data versions
+ * them, from the release name Go itself and some scanners write: go1.24.6 is 1.24.6, go1.24
+ * (a minor's first release) is 1.24.0, go1.25rc1 is 1.25.0-rc.1. Any other version, including
+ * the semver forms "1.24.6" and "v1.24.6", is returned as it is. Without this, go1.24.6 is not a
+ * Go version to parseGoVersion(), and go1.25rc1 encodes above 1.25.1 in the *Int columns.
+ */
+export function canonicalGoToolchainVersion(packageName: string, version: string): string {
+  if (packageName !== 'stdlib' && packageName !== 'toolchain') return version;
+  const m = version.trim().match(GO_TOOLCHAIN);
+  if (!m) return version;
+  const [, major, minor, patch, kind, n] = m;
+  return `${major}.${minor}.${patch ?? '0'}${kind ? `-${kind}.${n}` : ''}`;
+}

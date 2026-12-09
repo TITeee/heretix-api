@@ -6,7 +6,7 @@ import { ecosystemsWithoutData } from '../../utils/osv-coverage.js';
 import { normalizeVersion } from '../../utils/version.js';
 import { compareRpmVersions } from '../../utils/rpm-version.js';
 import { compareDpkgVersions } from '../../utils/dpkg-version.js';
-import { parseGoVersion } from '../../utils/go-version.js';
+import { parseGoVersion, canonicalGoToolchainVersion } from '../../utils/go-version.js';
 import { VENDORS_WITH_OWN_VERSION_ORDER, OWN_VERSION_ORDER_SOURCES, encodeAdvisoryVersion } from '../../utils/advisory-version.js';
 import { ORACLE_VENDOR } from '../../utils/oracle-version.js';
 import { type FixStatus, type FixStatusInfo, debianTrackerStatus, ubuntuTrackerStatus } from '../../utils/fix-status.js';
@@ -1013,11 +1013,16 @@ async function searchVulnerabilities(
 /** searchVulnerabilities() before pagination: every match, severity-filtered. */
 async function searchAllVulnerabilities(
   packageName: string,
-  version: string | undefined,
+  queriedVersion: string | undefined,
   ecosystem: string | undefined,
   severity?: string[],
   source: SourcePackageRef = {},
 ): Promise<VulnerabilityResult[]> {
+  // Go's standard library is versioned "go1.24.6" by Go itself and some scanners, and
+  // "1.24.6" by OSV.
+  const version = queriedVersion && normalizeEcosystem(ecosystem) === 'Go'
+    ? canonicalGoToolchainVersion(packageName, queriedVersion)
+    : queriedVersion;
   const cacheKey = searchResultCacheKey(packageName, version, ecosystem, source);
   const cached = searchResultCache.get(cacheKey);
 
