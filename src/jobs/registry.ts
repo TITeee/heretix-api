@@ -122,7 +122,7 @@ export const STATIC_JOBS: JobDefinition[] = [
   // around 17:00 UTC.
   {
     source: 'advisory-microsoft',
-    label: 'Microsoft (Windows Server)',
+    label: 'Microsoft (Windows Server, .NET Framework)',
     cron: '30 18 * * *',
     // The schedule reads only the recently revised documents; the first load reads all of them.
     firstLoad: { isLoaded: isMsrcLoaded },

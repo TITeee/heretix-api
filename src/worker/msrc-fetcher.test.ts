@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildMsrcAdvisories,
+  dotNetFrameworkProducts,
   latestRevisions,
   parseDocumentId,
   parseMsrcDate,
@@ -120,16 +121,75 @@ describe('buildMsrcAdvisories', () => {
       { CVE: 'ADV990001', Remediations: [regular('5126655', '10.0.20348.5761', ['11923'])] },
       // An opt-in fix: affected, but no update carries it.
       { CVE: 'CVE-2013-3900', Remediations: [{ Type: 2, SubType: 'Security Update', Description: { Value: 'Release Notes' }, ProductID: ['11923'] }] },
-      // A fix only for products not imported (.NET, 2012 R2).
-      { CVE: 'CVE-2026-1', Remediations: [regular('5127687', '4.8.4811.0', ['11676-11923']), regular('5126836', '6.3.9600.23470', ['10483'])] },
+      // A fix only for a product not imported (2012 R2).
+      { CVE: 'CVE-2026-10001', Remediations: [regular('5126836', '6.3.9600.23470', ['10483'])] },
       // A build of another release, which would be a meaningless bound for this product.
-      { CVE: 'CVE-2026-2', Remediations: [regular('5126646', '10.0.26100.33650', ['11923'])] },
+      { CVE: 'CVE-2026-10002', Remediations: [regular('5126646', '10.0.26100.33650', ['11923'])] },
+      // A .NET fix whose build names no runtime of the product.
+      { CVE: 'CVE-2026-10003', Remediations: [regular('5137287', '10.0.20348.5761', ['11676-11923'])] },
     ]), '2026-Oct');
     expect(advisories).toEqual([]);
   });
 
   it('reads nothing from a document without the imported products', () => {
     expect(buildMsrcAdvisories({ ProductTree: { FullProductName: [{ ProductID: '1', Value: 'Microsoft Office 2019' }] }, Vulnerability: [CVE_OCT] }, 'x')).toEqual([]);
+  });
+});
+
+// Product names, KBs and builds follow the real December 2026 document (CVE-2026-142748).
+describe('buildMsrcAdvisories: .NET Framework', () => {
+  const NET_PRODUCTS = [
+    { ProductID: '12001', Value: 'Microsoft .NET Framework 3.5 AND 4.8.1 on Windows Server 2025' },
+    { ProductID: '12002', Value: 'Microsoft .NET Framework 3.5 AND 4.6.2/4.7/4.7.1/4.7.2 on Windows Server 2019' },
+    { ProductID: '12003', Value: 'Microsoft .NET Framework 4.8 on Windows Server 2016' },
+    { ProductID: '12004', Value: 'Microsoft .NET Framework 3.5 AND 4.8.1 on Windows 11 version 24H2' },
+    { ProductID: '12005', Value: 'Microsoft Dynamics 365 (on-premises) version 9.1 on Microsoft .NET Framework 3.5 AND 4.8.1' },
+  ];
+  const netDoc = (remediations: object[]): CvrfDocument => ({
+    ProductTree: { FullProductName: NET_PRODUCTS },
+    Vulnerability: [{ CVE: 'CVE-2026-142748', Title: { Value: '.NET Framework Remote Code Execution Vulnerability' }, Remediations: remediations }],
+  });
+
+  it('names one product per .NET release on each Windows Server release', () => {
+    expect(dotNetFrameworkProducts('Microsoft .NET Framework 3.5 AND 4.6.2/4.7/4.7.1/4.7.2 on Windows Server 2019')).toEqual([
+      { product: 'Microsoft .NET Framework 3.5 on Windows Server 2019', runtimeMajor: 2 },
+      { product: 'Microsoft .NET Framework 4.6.2 on Windows Server 2019', runtimeMajor: 4 },
+      { product: 'Microsoft .NET Framework 4.7 on Windows Server 2019', runtimeMajor: 4 },
+      { product: 'Microsoft .NET Framework 4.7.1 on Windows Server 2019', runtimeMajor: 4 },
+      { product: 'Microsoft .NET Framework 4.7.2 on Windows Server 2019', runtimeMajor: 4 },
+    ]);
+    // Windows clients, releases not imported and other products are left out.
+    expect(dotNetFrameworkProducts('Microsoft .NET Framework 3.5 AND 4.8.1 on Windows 11 version 24H2')).toEqual([]);
+    expect(dotNetFrameworkProducts('Microsoft .NET Framework 3.5 AND 4.8 on Windows Server 2012 R2')).toEqual([]);
+    expect(dotNetFrameworkProducts('Microsoft Dynamics 365 (on-premises) version 9.1 on Microsoft .NET Framework 3.5 AND 4.8.1')).toEqual([]);
+  });
+
+  it('bounds each release by the file version of its own runtime', () => {
+    const [adv] = buildMsrcAdvisories(netDoc([
+      regular('5137282', '2.0.50727.9192 AND 4.8.9366.0', ['12001']),
+      regular('5137290', '2.0.50727.9077 AND 4.7.4152.0', ['12002']),
+      regular('5137295', '4.8.4813.0', ['12003']),
+      regular('5137282', '2.0.50727.9192 AND 4.8.9366.0', ['12004', '12005']),
+    ]), '2026-Dec');
+    expect(adv.affectedProducts.map(p => [p.product, p.versionEnd])).toEqual([
+      ['Microsoft .NET Framework 3.5 on Windows Server 2019', '2.0.50727.9077'],
+      ['Microsoft .NET Framework 3.5 on Windows Server 2025', '2.0.50727.9192'],
+      ['Microsoft .NET Framework 4.6.2 on Windows Server 2019', '4.7.4152.0'],
+      ['Microsoft .NET Framework 4.7 on Windows Server 2019', '4.7.4152.0'],
+      ['Microsoft .NET Framework 4.7.1 on Windows Server 2019', '4.7.4152.0'],
+      ['Microsoft .NET Framework 4.7.2 on Windows Server 2019', '4.7.4152.0'],
+      ['Microsoft .NET Framework 4.8 on Windows Server 2016', '4.8.4813.0'],
+      ['Microsoft .NET Framework 4.8.1 on Windows Server 2025', '4.8.9366.0'],
+    ]);
+    expect(adv.solution).toContain('Microsoft .NET Framework 4.8.1 on Windows Server 2025: KB5137282 (file version 4.8.9366.0)');
+  });
+
+  it('takes the lower file version when two updates fix the same release', () => {
+    const [adv] = buildMsrcAdvisories(netDoc([
+      regular('5137282', '2.0.50727.9192 AND 4.8.9366.0', ['12001']),
+      regular('5130001', '2.0.50727.9190 AND 4.8.9363.0', ['12001']),
+    ]), '2026-Dec');
+    expect(adv.affectedProducts.map(p => p.versionEnd)).toEqual(['2.0.50727.9190', '4.8.9363.0']);
   });
 });
 
