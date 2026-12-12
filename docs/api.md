@@ -88,7 +88,7 @@ curl -H "x-api-key: $API_KEY" "http://localhost:5000/api/v1/vulnerabilities/sear
 curl -H "x-api-key: $API_KEY" "http://localhost:5000/api/v1/vulnerabilities/search?package=Windows%20Server%202022&version=10.0.20348.5622&ecosystem=advisory"
 ```
 
-Windows Server data is in beta (see [Microsoft (Windows Server)](data-sources.md#microsoft-windows-server)). A Windows Server is searched by its product and its full OS build (`10.0.20348.5622`, the last number being the update build revision that each cumulative update raises). A Server Core installation is a product of its own: `Windows Server 2022 (Server Core installation)`. See [Microsoft (Windows Server)](data-sources.md#microsoft-windows-server).
+Windows Server data is in beta (see [Microsoft (Windows Server)](data-sources.md#microsoft-windows-server)). A Windows Server is searched by its product and its full OS build (`10.0.20348.5622`, the last number being the update build revision that each cumulative update raises). A Server Core installation is a product of its own: `Windows Server 2022 (Server Core installation)`. The .NET Framework is searched per release and OS, by the highest file version of its runtime: `Microsoft .NET Framework 4.8.1 on Windows Server 2025` at `4.8.9366.0`, `Microsoft .NET Framework 3.5 on Windows Server 2025` at `2.0.50727.9192`. See [Microsoft (Windows Server)](data-sources.md#microsoft-windows-server).
 
 Go vulnerabilities are recorded per sub-module, so search with the exact module path (see [known-issues.md](known-issues.md#go-sub-modules-need-the-exact-module-path)).
 

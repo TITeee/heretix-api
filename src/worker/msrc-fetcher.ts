@@ -2,7 +2,7 @@ import axios from 'axios';
 import type { AdvisoryFetcher, NormalizedAdvisory } from './advisory-fetcher.js';
 import { logger } from '../utils/logger.js';
 import { MICROSOFT_VENDOR } from '../utils/advisory-version.js';
-import { parseMicrosoftVersion } from '../utils/microsoft-version.js';
+import { microsoftVersionToInt, parseMicrosoftVersion } from '../utils/microsoft-version.js';
 import { severityFromCvssScore } from '../utils/severity.js';
 import { WINDOWS_SERVER_BUILDS } from '../config/support-policy.js';
 
@@ -16,6 +16,15 @@ import { WINDOWS_SERVER_BUILDS } from '../config/support-policy.js';
 // of its build number: Windows Server 2022 at 10.0.20348.5761 has every fix
 // whose FixedBuild is 10.0.20348.5761 or lower. That is what this stores, as
 // the exclusive end of the affected range of each product.
+//
+// The same documents list the .NET Framework on each Windows Server release
+// ("Microsoft .NET Framework 3.5 AND 4.8.1 on Windows Server 2025"). Its updates
+// are cumulative too, and their FixedBuild is the file version they bring, one
+// per runtime ("2.0.50727.9192 AND 4.8.9366.0": CLR 2.0 for 3.5, then 4.x), so a
+// server's .NET is decided by the highest file version of its installed runtime
+// the same way. Each such product is stored per .NET release, one name for each
+// ("Microsoft .NET Framework 4.8.1 on Windows Server 2025" with 4.8.9366.0, and
+// "... 3.5 ..." with 2.0.50727.9192), since a server reports the release it runs.
 //
 // MSRC also publishes CSAF documents. The CVRF documents were chosen because
 // they cover every Windows Server CVE of a month (CSAF advisories miss one or
@@ -107,6 +116,66 @@ export function windowsServerProducts(): Map<string, number> {
   return products;
 }
 
+const DOTNET_PRODUCT = /^Microsoft \.NET Framework (.+) on Windows Server (\d{4})$/;
+
+/**
+ * The .NET Framework products one MSRC product stands for, one per release
+ * it lists, each with the major version of its runtime's file versions: 2 for
+ * 3.5 (CLR 2.0, "2.0.50727.9192"), 4 for 4.x ("4.8.9366.0"). Empty for any other
+ * product, or a Windows Server release that is not imported.
+ *
+ *   "Microsoft .NET Framework 3.5 AND 4.6.2/4.7/4.7.1/4.7.2 on Windows Server 2019"
+ *   -> 3.5, 4.6.2, 4.7, 4.7.1 and 4.7.2 on Windows Server 2019
+ */
+export function dotNetFrameworkProducts(name: string): Array<{ product: string; runtimeMajor: number }> {
+  const m = name.match(DOTNET_PRODUCT);
+  if (!m || !(m[2] in WINDOWS_SERVER_BUILDS)) return [];
+  const products: Array<{ product: string; runtimeMajor: number }> = [];
+  for (const part of m[1].split(' AND ')) {
+    for (const release of part.split('/').map(r => r.trim())) {
+      const runtimeMajor = release === '3.5' ? 2 : release.startsWith('4.') ? 4 : 0;
+      if (runtimeMajor) products.push({ product: `Microsoft .NET Framework ${release} on Windows Server ${m[2]}`, runtimeMajor });
+    }
+  }
+  return products;
+}
+
+/** One imported product an MSRC product stands for, and how a fix's FixedBuild bounds it. */
+interface ProductTarget {
+  product: string;
+  /** The build that bounds this product in a FixedBuild, or null when it names none that fits. */
+  buildOf(fixedBuild: string): string | null;
+  /** What the build is, for the advisory's solution text. */
+  buildKind: 'OS build' | 'file version';
+}
+
+/** The imported products each ProductID of a document stands for. */
+function productTargets(doc: CvrfDocument): Map<string, ProductTarget[]> {
+  const servers = windowsServerProducts();
+  const targets = new Map<string, ProductTarget[]>();
+  for (const p of doc.ProductTree?.FullProductName ?? []) {
+    if (!p.ProductID || !p.Value) continue;
+    const osBuild = servers.get(p.Value);
+    if (osBuild !== undefined) {
+      const product = p.Value;
+      // A build of another release would make the bound meaningless for this product.
+      targets.set(p.ProductID, [{
+        product,
+        buildKind: 'OS build',
+        buildOf: b => (parseMicrosoftVersion(b)?.[2] === osBuild ? b : null),
+      }]);
+      continue;
+    }
+    const dotnet = dotNetFrameworkProducts(p.Value).map(({ product, runtimeMajor }): ProductTarget => ({
+      product,
+      buildKind: 'file version',
+      buildOf: b => b.split(' AND ').map(x => x.trim()).find(x => parseMicrosoftVersion(x)?.[0] === runtimeMajor) ?? null,
+    }));
+    if (dotnet.length) targets.set(p.ProductID, dotnet);
+  }
+  return targets;
+}
+
 // ─── Documents ─────────────────────────────────────────────────
 
 /** "2026-Oct" to year and month (1-12), or null for an id of another shape. */
@@ -148,6 +217,7 @@ interface ProductFix {
   product: string;
   kb: string;
   fixedBuild: string;
+  buildKind: ProductTarget['buildKind'];
   url?: string;
   supersedes?: string;
 }
@@ -178,8 +248,10 @@ function revisionDates(v: CvrfVulnerability): { first?: Date; latest?: Date } {
 
 /**
  * One advisory per CVE of the document that a regular cumulative update fixes
- * on at least one imported Windows Server product. Each such product becomes an
- * affected product whose range ends (exclusive) at the update's build.
+ * on at least one imported product (a Windows Server release, or the .NET
+ * Framework on one). Each such product becomes an affected product whose range
+ * ends (exclusive) at the update's build: the OS build for Windows Server, the
+ * runtime's file version for the .NET Framework.
  *
  * Left out, so a server's build never decides them:
  *  - ADV advisories, whose updates (e.g. servicing stack) are not the fix of a CVE;
@@ -190,12 +262,8 @@ function revisionDates(v: CvrfVulnerability): { first?: Date; latest?: Date } {
  * the monthly one), the lower build is the bound: a server at either has the fix.
  */
 export function buildMsrcAdvisories(doc: CvrfDocument, documentId: string): NormalizedAdvisory[] {
-  const products = windowsServerProducts();
-  const productById = new Map<string, string>();
-  for (const p of doc.ProductTree?.FullProductName ?? []) {
-    if (p.ProductID && p.Value && products.has(p.Value)) productById.set(p.ProductID, p.Value);
-  }
-  if (productById.size === 0) return [];
+  const targetsById = productTargets(doc);
+  if (targetsById.size === 0) return [];
 
   const results: NormalizedAdvisory[] = [];
   for (const v of doc.Vulnerability ?? []) {
@@ -207,30 +275,30 @@ export function buildMsrcAdvisories(doc: CvrfDocument, documentId: string): Norm
     for (const r of v.Remediations ?? []) {
       if (r.Type !== REMEDIATION_VENDOR_FIX) continue;
       for (const id of r.ProductID ?? []) {
-        const product = productById.get(id);
-        if (!product) continue;
-        const build = r.FixedBuild?.trim() ?? '';
-        const parsed = parseMicrosoftVersion(build);
-        // A build of another release would make the bound meaningless for this product.
-        if (!parsed || parsed[2] !== products.get(product)) continue;
-        const fix: ProductFix = {
-          product,
-          kb: r.Description?.Value?.trim() ?? '',
-          fixedBuild: build,
-          url: r.URL,
-          supersedes: r.Supercedence,
-        };
-        if (r.SubType !== REGULAR_UPDATE) {
-          hotpatches.push(fix);
-          continue;
+        for (const target of targetsById.get(id) ?? []) {
+          const build = target.buildOf(r.FixedBuild?.trim() ?? '');
+          const buildInt = build ? microsoftVersionToInt(build) : null;
+          if (!build || buildInt === null) continue;
+          const fix: ProductFix = {
+            product: target.product,
+            kb: r.Description?.Value?.trim() ?? '',
+            fixedBuild: build,
+            buildKind: target.buildKind,
+            url: r.URL,
+            supersedes: r.Supercedence,
+          };
+          if (r.SubType !== REGULAR_UPDATE) {
+            hotpatches.push(fix);
+            continue;
+          }
+          const current = fixes.get(target.product);
+          if (!current || microsoftVersionToInt(current.fixedBuild)! > buildInt) fixes.set(target.product, fix);
         }
-        const current = fixes.get(product);
-        if (!current || parseMicrosoftVersion(current.fixedBuild)![3] > parsed[3]) fixes.set(product, fix);
       }
     }
     if (fixes.size === 0) continue;
 
-    const fixedIds = new Set([...productById].filter(([, name]) => fixes.has(name)).map(([id]) => id));
+    const fixedIds = new Set([...targetsById].filter(([, ts]) => ts.some(t => fixes.has(t.product))).map(([id]) => id));
     const onFixedProduct = (ids: string[] | undefined) => (ids ?? []).some(id => fixedIds.has(id));
 
     // Microsoft's rating, the highest any fixed product gets.
@@ -266,7 +334,7 @@ export function buildMsrcAdvisories(doc: CvrfDocument, documentId: string): Norm
       distroPriority: msrcSeverity,
       component: v.Notes?.find(n => n.Type === NOTE_TAG)?.Value?.trim() || undefined,
       url: `https://msrc.microsoft.com/update-guide/vulnerability/${cve}`,
-      solution: fixList.map(f => `${f.product}: ${f.kb ? `KB${f.kb}` : 'update'} (OS build ${f.fixedBuild})`).join('; ') +
+      solution: fixList.map(f => `${f.product}: ${f.kb ? `KB${f.kb}` : 'update'} (${f.buildKind} ${f.fixedBuild})`).join('; ') +
         ', or any later cumulative update',
       publishedAt: revisions.first,
       affectedProducts: fixList.map(f => ({
