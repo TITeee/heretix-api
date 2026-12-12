@@ -609,6 +609,30 @@ export const CATALOG_ENTRIES: CatalogEntry[] = [
     cna: [{ vendors: ['Simplehelp', 'SimpleHelp'], products: ['Simplehelp', 'SimpleHelp'] }],
   },
   {
+    id: 'teamviewer', name: 'TeamViewer', vendor: 'TeamViewer', product: 'TeamViewer', category: 'application',
+    aliases: ['team viewer', 'teamviewer remote'], versionHint: '15.84.7',
+    // NVD files the client under "teamviewer", and TeamViewer Remote under "remote". DEX, the
+    // Assist AR apps, the SDK and the remote management services are other products and are left out.
+    nvd: [{ vendor: 'teamviewer', products: ['teamviewer', 'remote'] }],
+    // The CNA's product names are free text and a CNA's pair is exact, so each client
+    // name (and the per-version ones such as "Full Client v13.2") is listed.
+    cna: [{
+      vendors: ['TeamViewer'],
+      products: [
+        'Full Client', 'Full Client (Win7/8)', 'Full Client v13.2', 'Full Client v14.7', 'Full Client v15.64 (Windows 7 & 8)',
+        'Full Client, Host, QuickSupport & Portable', 'Full Client, Host, QuickSupport & Portable (for Windows 7 & 8)',
+        'Full Client, Host, QuickSupport & Portable (v13 for Windows)',
+        'Full Client, Host, QuickSupport (v13 for Linux)', 'Full Client, Host, QuickSupport (v13 for macOS)',
+        'Full Client, Host, QuickSupport (v14 for Linux)', 'Full Client, Host, QuickSupport (v14 for Windows)',
+        'Full Client, Host, QuickSupport (v14 for macOS)',
+        'Host', 'Host (Win7/8)', 'Host v13.2', 'Host v14.7', 'Host v15.64 (Windows 7 & 8)',
+        'Portable', 'Portable v15.64 (Windows 7 & 8)',
+        'Quick Support', 'Quick Support v13.2', 'Quick Support v14.7', 'Quick Support v15.64 (Windows 7 & 8)',
+        'Remote', 'Remote Control', 'Remote Full Client', 'Remote Host',
+      ],
+    }],
+  },
+  {
     id: 'crushftp', name: 'CrushFTP', vendor: 'CrushFTP', product: 'CrushFTP', category: 'application',
     aliases: ['crush ftp'], versionHint: '11.3.0',
     nvd: [{ vendor: 'crushftp', products: ['crushftp'] }],
