@@ -4,6 +4,8 @@ import {
   dotNetFrameworkProducts,
   exchangeTrackStart,
   isExchangeServerProduct,
+  parseSqlServerProduct,
+  sqlServerTrackStart,
   latestRevisions,
   parseDocumentId,
   parseMsrcDate,
@@ -251,6 +253,71 @@ describe('buildMsrcAdvisories: Exchange Server', () => {
       regular('5126655', '10.0.20348.5761', ['11923']),
     ]), '2026-Dec');
     expect(adv.affectedProducts.map(p => p.product).sort()).toEqual(['Microsoft Exchange Server', 'Windows Server 2022']);
+  });
+});
+
+describe('buildMsrcAdvisories: SQL Server', () => {
+  const SQL_PRODUCTS = [
+    { ProductID: '14001', Value: 'Microsoft SQL Server 2022 for x64-based Systems (CU28)' },
+    { ProductID: '14002', Value: 'Microsoft SQL Server 2022 for x64-based Systems (GDR)' },
+    { ProductID: '14003', Value: 'Microsoft SQL Server 2022 for x64-based Systems (GDR) on Windows' },
+    { ProductID: '14004', Value: 'Microsoft SQL Server 2019 for x64-based Systems (CU32)' },
+    { ProductID: '14005', Value: 'Microsoft SQL Server 2016 for x64-based Systems Service Pack 3 (GDR)' },
+    { ProductID: '14006', Value: 'Microsoft SQL Server 2016 for x64-based Systems Service Pack 3 Azure Connect Feature Pack' },
+    { ProductID: '14007', Value: 'Microsoft SQL Server Integration Services' },
+    { ProductID: '14008', Value: 'Microsoft JDBC Driver 13.4 for SQL Server' },
+    { ProductID: '14009', Value: 'Azure Arc SQL Server Extension' },
+  ];
+  const sqlDoc = (remediations: object[]): CvrfDocument => ({
+    ProductTree: { FullProductName: SQL_PRODUCTS },
+    Vulnerability: [{ CVE: 'CVE-2026-300001', Title: { Value: 'SQL Server Remote Code Execution Vulnerability' }, Remediations: remediations }],
+  });
+
+  it('reads the release and the track from the product name, and only SQL Server itself', () => {
+    expect(parseSqlServerProduct('Microsoft SQL Server 2022 for x64-based Systems (CU28)')).toEqual({ major: 16, track: 'CU', year: '2022' });
+    expect(parseSqlServerProduct('Microsoft SQL Server 2022 for x64-based Systems (GDR) on Windows')).toMatchObject({ track: 'GDR' });
+    expect(parseSqlServerProduct('Microsoft SQL Server 2016 for x64-based Systems Service Pack 3 (GDR)')).toEqual({ major: 13, track: 'GDR', year: '2016' });
+    expect(parseSqlServerProduct('Microsoft SQL Server 2016 for x64-based Systems Service Pack 3 Azure Connect Feature Pack')).toMatchObject({ track: 'CU' });
+    expect(parseSqlServerProduct('Microsoft SQL Server Integration Services')).toBeNull();
+    expect(parseSqlServerProduct('Microsoft JDBC Driver 13.4 for SQL Server')).toBeNull();
+    expect(parseSqlServerProduct('Azure Arc SQL Server Extension')).toBeNull();
+  });
+
+  it('starts the GDR track at the release and the cumulative updates at their thousand', () => {
+    expect(sqlServerTrackStart('16.0.1230.4', 16, 'GDR')).toBe('16.0.0.0');
+    expect(sqlServerTrackStart('16.0.4335.5', 16, 'CU')).toBe('16.0.4000.0');
+    expect(sqlServerTrackStart('14.0.3580.5', 14, 'CU')).toBe('14.0.3000.0');
+    expect(sqlServerTrackStart('13.0.7060.1', 13, 'CU')).toBe('13.0.7000.0');
+    // A build of another release does not bound this one.
+    expect(sqlServerTrackStart('15.0.4520.7', 16, 'CU')).toBeNull();
+  });
+
+  it('bounds each track by its own fix, under one product name', () => {
+    const [adv] = buildMsrcAdvisories(sqlDoc([
+      regular('5133578', '16.0.4335.5', ['14001']),
+      regular('5136059', '16.0.1230.4', ['14002', '14003']),
+      regular('5136060', '15.0.4520.7', ['14004']),
+      regular('5063762', '13.0.6465.1', ['14005']),
+      regular('5063761', '13.0.7060.1', ['14006']),
+      regular('5000000', '', ['14007', '14008', '14009']),
+    ]), '2026-Dec');
+    expect(adv.affectedProducts.map(p => [p.product, p.versionStart, p.versionEnd])).toEqual([
+      ['Microsoft SQL Server', '13.0.0.0', '13.0.6465.1'],
+      ['Microsoft SQL Server', '13.0.7000.0', '13.0.7060.1'],
+      ['Microsoft SQL Server', '15.0.4000.0', '15.0.4520.7'],
+      ['Microsoft SQL Server', '16.0.0.0', '16.0.1230.4'],
+      ['Microsoft SQL Server', '16.0.4000.0', '16.0.4335.5'],
+    ]);
+    expect(adv.solution).toContain('Microsoft SQL Server 2022 CU: KB5133578 (file version 16.0.4335.5)');
+    expect(adv.solution).toContain('Microsoft SQL Server 2022 GDR: KB5136059');
+  });
+
+  it('takes the lower fix when two updates fix the same track', () => {
+    const [adv] = buildMsrcAdvisories(sqlDoc([
+      regular('5133578', '16.0.4335.5', ['14001']),
+      regular('5129300', '16.0.4315.2', ['14001']),
+    ]), '2026-Nov');
+    expect(adv.affectedProducts.map(p => p.versionEnd)).toEqual(['16.0.4315.2']);
   });
 });
 

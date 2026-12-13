@@ -504,6 +504,43 @@ describe('GET /api/v1/vulnerabilities/search', () => {
     }
   });
 
+  it('judges a SQL Server build by its own track, and warns for a release with no fix on record', async () => {
+    // Shape MsrcFetcher writes: the GDR track from the release, the cumulative updates from their thousand.
+    await importAdvisoryData({
+      externalId: 'CVE-2026-7020',
+      cveId: 'CVE-2026-7020',
+      severity: 'HIGH',
+      rawData: {},
+      affectedProducts: [
+        { vendor: 'microsoft', product: 'Microsoft SQL Server', versionStart: '16.0.0.0', versionEnd: '16.0.1230.4', versionFixed: '16.0.1230.4', patchAvailable: true },
+        { vendor: 'microsoft', product: 'Microsoft SQL Server', versionStart: '16.0.4000.0', versionEnd: '16.0.4335.5', versionFixed: '16.0.4335.5', patchAvailable: true },
+        { vendor: 'microsoft', product: 'Microsoft SQL Server', versionStart: '15.0.0.0', versionEnd: '15.0.2220.5', versionFixed: '15.0.2220.5', patchAvailable: true },
+      ],
+    }, 'advisory-microsoft');
+
+    const hits = async (version: string) =>
+      (await search(app, `package=Microsoft%20SQL%20Server&version=${version}&ecosystem=advisory`)).body.results.map((r: { externalId: string }) => r.externalId);
+    // 2022 on the GDR track and on the cumulative updates, each bounded by its own fix.
+    expect(await hits('16.0.1000.6')).toEqual(['CVE-2026-7020']);
+    expect(await hits('16.0.1230.4')).toEqual([]);
+    expect(await hits('16.0.4200.1')).toEqual(['CVE-2026-7020']);
+    expect(await hits('16.0.4335.5')).toEqual([]);
+    // Another release's fix says nothing about this one: a 2017 build (14.x) is not judged by the 2019 rows (15.x).
+    expect(await hits('14.0.1000.169')).toEqual([]);
+
+    const batch = (version: string) => app.inject({
+      method: 'POST',
+      url: '/api/v1/vulnerabilities/search/batch',
+      headers: { 'x-api-key': API_KEY },
+      payload: { packages: [{ package: 'Microsoft SQL Server', version, ecosystem: 'advisory' }] },
+    });
+    expect((await batch('16.0.4200.1')).json().coverage.unknownBuild).toBeUndefined();
+    // 2014 (12.x) is out of support: no row of its release.
+    const body = (await batch('12.0.6024.0')).json();
+    expect(body.results[0].vulnerabilities).toEqual([]);
+    expect(body.coverage.unknownBuild).toEqual([expect.objectContaining({ package: 'Microsoft SQL Server', version: '12.0.6024.0' })]);
+  });
+
   it('compares Windows Server builds by build and UBR, and returns Microsoft\'s rating', async () => {
     // Shape MsrcFetcher writes: affected below the October 2026 update's build.
     await importAdvisoryData({
