@@ -147,6 +147,32 @@ interface ProductTarget {
   buildOf(fixedBuild: string): string | null;
   /** What the build is, for the advisory's solution text. */
   buildKind: 'OS build' | 'file version';
+  /**
+   * The first build of the line a fix's build belongs to, when the product is several lines
+   * of one name (an Exchange cumulative update). Such a fix bounds only its own line.
+   */
+  startOf?(fixedBuild: string): string | null;
+}
+
+/** The product every Exchange Server release is imported as: heretix-cli reports it under this name. */
+export const EXCHANGE_PRODUCT = 'Microsoft Exchange Server';
+
+/**
+ * Whether an MSRC product is an Exchange Server release (any cumulative update of 2016, 2019 or
+ * the Subscription Edition). Exchange Online is a service with no build to read.
+ */
+export function isExchangeServerProduct(name: string): boolean {
+  return /^Microsoft Exchange Server (20\d\d|Subscription Edition)\b/.test(name);
+}
+
+/**
+ * The first build of the cumulative update a build belongs to: its fourth number is the
+ * security update level, so "15.02.1544.033" starts at "15.2.1544.0". Null when the text
+ * is not an Exchange build.
+ */
+export function exchangeTrackStart(build: string): string | null {
+  const v = parseMicrosoftVersion(build);
+  return v && v[0] === 15 ? `${v[0]}.${v[1]}.${v[2]}.0` : null;
 }
 
 /** The imported products each ProductID of a document stands for. */
@@ -163,6 +189,15 @@ function productTargets(doc: CvrfDocument): Map<string, ProductTarget[]> {
         product,
         buildKind: 'OS build',
         buildOf: b => (parseMicrosoftVersion(b)?.[2] === osBuild ? b : null),
+      }]);
+      continue;
+    }
+    if (isExchangeServerProduct(p.Value)) {
+      targets.set(p.ProductID, [{
+        product: EXCHANGE_PRODUCT,
+        buildKind: 'file version',
+        buildOf: b => (exchangeTrackStart(b) ? b : null),
+        startOf: exchangeTrackStart,
       }]);
       continue;
     }
@@ -215,12 +250,17 @@ export function selectDocuments(updates: CvrfUpdate[], full: boolean, now = new 
 
 interface ProductFix {
   product: string;
+  /** First build of the line the fix bounds, for a product of several lines. */
+  versionStart?: string;
   kb: string;
   fixedBuild: string;
   buildKind: ProductTarget['buildKind'];
   url?: string;
   supersedes?: string;
 }
+
+/** One fix per product, and per line of it for a product of several (an Exchange cumulative update). */
+const fixKey = (f: ProductFix) => `${f.product}|${f.versionStart ?? ''}`;
 
 /**
  * A CVRF date. They are UTC but written without a zone ("2026-10-13T07:00:00"),
@@ -281,6 +321,7 @@ export function buildMsrcAdvisories(doc: CvrfDocument, documentId: string): Norm
           if (!build || buildInt === null) continue;
           const fix: ProductFix = {
             product: target.product,
+            versionStart: target.startOf?.(build) ?? undefined,
             kb: r.Description?.Value?.trim() ?? '',
             fixedBuild: build,
             buildKind: target.buildKind,
@@ -291,14 +332,16 @@ export function buildMsrcAdvisories(doc: CvrfDocument, documentId: string): Norm
             hotpatches.push(fix);
             continue;
           }
-          const current = fixes.get(target.product);
-          if (!current || microsoftVersionToInt(current.fixedBuild)! > buildInt) fixes.set(target.product, fix);
+          const key = fixKey(fix);
+          const current = fixes.get(key);
+          if (!current || microsoftVersionToInt(current.fixedBuild)! > buildInt) fixes.set(key, fix);
         }
       }
     }
     if (fixes.size === 0) continue;
 
-    const fixedIds = new Set([...targetsById].filter(([, ts]) => ts.some(t => fixes.has(t.product))).map(([id]) => id));
+    const fixedProducts = new Set([...fixes.values()].map(f => f.product));
+    const fixedIds = new Set([...targetsById].filter(([, ts]) => ts.some(t => fixedProducts.has(t.product))).map(([id]) => id));
     const onFixedProduct = (ids: string[] | undefined) => (ids ?? []).some(id => fixedIds.has(id));
 
     // Microsoft's rating, the highest any fixed product gets.
@@ -321,7 +364,7 @@ export function buildMsrcAdvisories(doc: CvrfDocument, documentId: string): Norm
     const threatText = (type: number) =>
       (v.Threats ?? []).find(t => t.Type === type && (!t.ProductID?.length || onFixedProduct(t.ProductID)))?.Description?.Value;
 
-    const fixList = [...fixes.values()].sort((a, b) => a.product.localeCompare(b.product));
+    const fixList = [...fixes.values()].sort((a, b) => a.product.localeCompare(b.product) || (a.versionStart ?? '').localeCompare(b.versionStart ?? '', undefined, { numeric: true }));
     const revisions = revisionDates(v);
 
     results.push({
@@ -334,12 +377,13 @@ export function buildMsrcAdvisories(doc: CvrfDocument, documentId: string): Norm
       distroPriority: msrcSeverity,
       component: v.Notes?.find(n => n.Type === NOTE_TAG)?.Value?.trim() || undefined,
       url: `https://msrc.microsoft.com/update-guide/vulnerability/${cve}`,
-      solution: fixList.map(f => `${f.product}: ${f.kb ? `KB${f.kb}` : 'update'} (${f.buildKind} ${f.fixedBuild})`).join('; ') +
+      solution: fixList.map(f => `${f.versionStart ? `${f.product} ${f.versionStart.replace(/\.0$/, '')}` : f.product}: ${f.kb ? `KB${f.kb}` : 'update'} (${f.buildKind} ${f.fixedBuild})`).join('; ') +
         ', or any later cumulative update',
       publishedAt: revisions.first,
       affectedProducts: fixList.map(f => ({
         vendor: MICROSOFT_VENDOR,
         product: f.product,
+        ...(f.versionStart && { versionStart: f.versionStart }),
         versionEnd: f.fixedBuild,
         versionFixed: f.fixedBuild,
         patchAvailable: true,
