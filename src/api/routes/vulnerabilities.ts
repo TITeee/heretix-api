@@ -1065,7 +1065,9 @@ async function searchAllVulnerabilities(
         : await Promise.all([
           isCatalog ? Promise.resolve([]) : searchOSV(packageName, version, versionInt, normalizedEcosystem, source),
           isDistro || isLanguage ? Promise.resolve([]) : searchNVD(packageName, version, versionInt, normalizedEcosystem),
-          isCatalog ? Promise.resolve([]) : rpmVendor
+          // A product the vendor advisories are asked about by name (ecosystem "advisory") is
+          // searched there even when a catalog entry names it for NVD: Exchange Server is both.
+          isCatalog && !isAdvisoryOnly ? Promise.resolve([]) : rpmVendor
             ? searchAdvisoryRpm(packageName, version, rpmVendor, isModuleBuild, keepsRedHatRebuild(normalizedEcosystem))
             : (isDistro || isLanguage ? Promise.resolve([]) : searchAdvisory(packageName, version)),
           isDistro || isLanguage || isAdvisoryOnly ? Promise.resolve([]) : searchCna(packageName, version),
