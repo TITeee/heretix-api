@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../db/client.js';
 import { ecosystemsWithoutData } from '../../utils/osv-coverage.js';
+import { unknownExchangeBuilds } from '../../utils/exchange-coverage.js';
 import { normalizeVersion } from '../../utils/version.js';
 import { compareRpmVersions } from '../../utils/rpm-version.js';
 import { compareDpkgVersions } from '../../utils/dpkg-version.js';
@@ -1065,7 +1066,9 @@ async function searchAllVulnerabilities(
         : await Promise.all([
           isCatalog ? Promise.resolve([]) : searchOSV(packageName, version, versionInt, normalizedEcosystem, source),
           isDistro || isLanguage ? Promise.resolve([]) : searchNVD(packageName, version, versionInt, normalizedEcosystem),
-          isCatalog ? Promise.resolve([]) : rpmVendor
+          // A product the vendor advisories are asked about by name (ecosystem "advisory") is
+          // searched there even when a catalog entry names it for NVD: Exchange Server is both.
+          isCatalog && !isAdvisoryOnly ? Promise.resolve([]) : rpmVendor
             ? searchAdvisoryRpm(packageName, version, rpmVendor, isModuleBuild, keepsRedHatRebuild(normalizedEcosystem))
             : (isDistro || isLanguage ? Promise.resolve([]) : searchAdvisory(packageName, version)),
           isDistro || isLanguage || isAdvisoryOnly ? Promise.resolve([]) : searchCna(packageName, version),
@@ -1475,7 +1478,9 @@ export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
 
       // An empty result for an ecosystem OSV has no record of says nothing about its packages.
       const noData = await ecosystemsWithoutData(packages.map(p => p.ecosystem));
-      return { results, coverage: { noData } };
+      // Same for an Exchange build whose cumulative update has no fix on record.
+      const unknownBuild = await unknownExchangeBuilds(packages);
+      return { results, coverage: { noData, ...(unknownBuild.length > 0 && { unknownBuild }) } };
     } catch (err) {
       if (!(err instanceof BatchTimeoutError)) throw err;
       request.log.error(

@@ -466,6 +466,44 @@ describe('GET /api/v1/vulnerabilities/search', () => {
     }
   });
 
+  it('judges an Exchange build by its cumulative update, and warns when it has none on record', async () => {
+    // Shape MsrcFetcher writes: one row per cumulative update, from the update's first build.
+    await importAdvisoryData({
+      externalId: 'CVE-2026-7010',
+      cveId: 'CVE-2026-7010',
+      severity: 'HIGH',
+      rawData: {},
+      affectedProducts: [
+        { vendor: 'microsoft', product: 'Microsoft Exchange Server', versionStart: '15.2.1544.0', versionEnd: '15.02.1544.033', versionFixed: '15.02.1544.033', patchAvailable: true },
+        { vendor: 'microsoft', product: 'Microsoft Exchange Server', versionStart: '15.2.2562.0', versionEnd: '15.02.2562.020', versionFixed: '15.02.2562.020', patchAvailable: true },
+      ],
+    }, 'advisory-microsoft');
+
+    const hits = async (version: string) =>
+      (await search(app, `package=Microsoft%20Exchange%20Server&version=${version}&ecosystem=advisory`)).body.results.map((r: { externalId: string }) => r.externalId);
+    expect(await hits('15.2.1544.25')).toEqual(['CVE-2026-7010']);
+    expect(await hits('15.2.1544.33')).toEqual([]);
+    // Another cumulative update is bounded by its own fix only.
+    expect(await hits('15.2.2562.10')).toEqual(['CVE-2026-7010']);
+    expect(await hits('15.2.2562.20')).toEqual([]);
+    // A fix of 1544 says nothing about a build of 2562 above it.
+    expect(await hits('15.2.2562.30')).toEqual([]);
+
+    const batch = (version: string) => app.inject({
+      method: 'POST',
+      url: '/api/v1/vulnerabilities/search/batch',
+      headers: { 'x-api-key': API_KEY },
+      payload: { packages: [{ package: 'Microsoft Exchange Server', version, ecosystem: 'advisory' }] },
+    });
+    expect((await batch('15.2.1544.25')).json().coverage.unknownBuild).toBeUndefined();
+    // 15.2.1748 (2019 CU15) has no row here, and 15.1.2375 (2016 CU21) is long out of support.
+    for (const version of ['15.2.1748.10', '15.1.2375.7']) {
+      const body = (await batch(version)).json();
+      expect(body.results[0].vulnerabilities, version).toEqual([]);
+      expect(body.coverage.unknownBuild, version).toEqual([expect.objectContaining({ package: 'Microsoft Exchange Server', version })]);
+    }
+  });
+
   it('compares Windows Server builds by build and UBR, and returns Microsoft\'s rating', async () => {
     // Shape MsrcFetcher writes: affected below the October 2026 update's build.
     await importAdvisoryData({

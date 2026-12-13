@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   buildMsrcAdvisories,
   dotNetFrameworkProducts,
+  exchangeTrackStart,
+  isExchangeServerProduct,
   latestRevisions,
   parseDocumentId,
   parseMsrcDate,
@@ -190,6 +192,65 @@ describe('buildMsrcAdvisories: .NET Framework', () => {
       regular('5130001', '2.0.50727.9190 AND 4.8.9363.0', ['12001']),
     ]), '2026-Dec');
     expect(adv.affectedProducts.map(p => p.versionEnd)).toEqual(['2.0.50727.9190', '4.8.9363.0']);
+  });
+});
+
+describe('buildMsrcAdvisories: Exchange Server', () => {
+  const EX_PRODUCTS = [
+    { ProductID: '13001', Value: 'Microsoft Exchange Server 2019 Cumulative Update 14' },
+    { ProductID: '13002', Value: 'Microsoft Exchange Server 2019 Cumulative Update 15' },
+    { ProductID: '13003', Value: 'Microsoft Exchange Server 2016 Cumulative Update 23' },
+    { ProductID: '13004', Value: 'Microsoft Exchange Server Subscription Edition RTM' },
+    { ProductID: '13005', Value: 'Microsoft Exchange Server Subscription Edition CU1' },
+    { ProductID: '13006', Value: 'Microsoft Exchange Online' },
+    { ProductID: '11923', Value: 'Windows Server 2022' },
+  ];
+  const exDoc = (remediations: object[]): CvrfDocument => ({
+    ProductTree: { FullProductName: EX_PRODUCTS },
+    Vulnerability: [{ CVE: 'CVE-2026-200001', Title: { Value: 'Exchange Server Spoofing Vulnerability' }, Remediations: remediations }],
+  });
+
+  it('recognises Exchange Server releases, not the online service', () => {
+    expect(isExchangeServerProduct('Microsoft Exchange Server 2019 Cumulative Update 14')).toBe(true);
+    expect(isExchangeServerProduct('Microsoft Exchange Server Subscription Edition CU1')).toBe(true);
+    expect(isExchangeServerProduct('Microsoft Exchange Online')).toBe(false);
+    expect(exchangeTrackStart('15.02.1544.033')).toBe('15.2.1544.0');
+    expect(exchangeTrackStart('15.2.1544.25')).toBe('15.2.1544.0');
+    expect(exchangeTrackStart('10.0.20348.5761')).toBeNull();
+  });
+
+  it('bounds each cumulative update by its own fix, under one product name', () => {
+    const [adv] = buildMsrcAdvisories(exDoc([
+      regular('5050001', '15.02.1544.033', ['13001']),
+      regular('5050002', '15.02.1748.036', ['13002']),
+      regular('5050003', '15.01.2507.058', ['13003']),
+      regular('5050004', '15.02.2562.020', ['13004']),
+      regular('5050005', '15.02.2956.006', ['13005']),
+    ]), '2026-Dec');
+    expect(adv.affectedProducts.map(p => [p.product, p.versionStart, p.versionEnd])).toEqual([
+      ['Microsoft Exchange Server', '15.1.2507.0', '15.01.2507.058'],
+      ['Microsoft Exchange Server', '15.2.1544.0', '15.02.1544.033'],
+      ['Microsoft Exchange Server', '15.2.1748.0', '15.02.1748.036'],
+      ['Microsoft Exchange Server', '15.2.2562.0', '15.02.2562.020'],
+      ['Microsoft Exchange Server', '15.2.2956.0', '15.02.2956.006'],
+    ]);
+    expect(adv.solution).toContain('Microsoft Exchange Server 15.2.1544: KB5050001 (file version 15.02.1544.033)');
+  });
+
+  it('takes the lower fix when two updates fix the same cumulative update', () => {
+    const [adv] = buildMsrcAdvisories(exDoc([
+      regular('5050001', '15.02.1544.033', ['13001']),
+      regular('5040001', '15.02.1544.025', ['13001']),
+    ]), '2026-Dec');
+    expect(adv.affectedProducts.map(p => p.versionEnd)).toEqual(['15.02.1544.025']);
+  });
+
+  it('keeps the Windows Server fix next to the Exchange ones', () => {
+    const [adv] = buildMsrcAdvisories(exDoc([
+      regular('5050001', '15.02.1544.033', ['13001']),
+      regular('5126655', '10.0.20348.5761', ['11923']),
+    ]), '2026-Dec');
+    expect(adv.affectedProducts.map(p => p.product).sort()).toEqual(['Microsoft Exchange Server', 'Windows Server 2022']);
   });
 });
 
