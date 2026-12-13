@@ -152,6 +152,41 @@ interface ProductTarget {
    * of one name (an Exchange cumulative update). Such a fix bounds only its own line.
    */
   startOf?(fixedBuild: string): string | null;
+  /** How the solution text names that line ("2022 CU"), when its start does not say. */
+  labelOf?(fixedBuild: string): string | null;
+}
+
+/** The product every SQL Server release is imported as: heretix-cli reports it under this name. */
+export const SQL_SERVER_PRODUCT = 'Microsoft SQL Server';
+
+// The major version of each SQL Server release's builds ("16.0.4335.5" is 2022).
+const SQL_SERVER_MAJOR: Record<string, number> = { '2016': 13, '2017': 14, '2019': 15, '2022': 16, '2025': 17 };
+
+const SQL_SERVER_PRODUCT_NAME = /^Microsoft SQL Server (\d{4}) for (?:x64|32-bit)-based Systems\b(.*)$/;
+
+/**
+ * One SQL Server product of MSRC ("Microsoft SQL Server 2022 for x64-based Systems (CU28)"):
+ * its release's major build number, and whether it is the security-only track (GDR) or the
+ * cumulative updates (a CU, or 2016's Azure Connect feature pack). Null for any other
+ * product: Integration Services, the JDBC driver, the Azure Arc extension, tools.
+ */
+export function parseSqlServerProduct(name: string): { major: number; track: 'GDR' | 'CU'; year: string } | null {
+  const m = name.match(SQL_SERVER_PRODUCT_NAME);
+  if (!m || !(m[1] in SQL_SERVER_MAJOR)) return null;
+  return { major: SQL_SERVER_MAJOR[m[1]], track: /\bGDR\b/.test(m[2]) ? 'GDR' : 'CU', year: m[1] };
+}
+
+/**
+ * Where the line of builds a SQL Server fix bounds begins. The GDR track begins with the
+ * release ("16.0.0.0": RTM and its security updates, builds 1000 to 2999), the cumulative
+ * updates at the thousand their builds are in ("16.0.4000.0" for 16.0.4335.5), which is above
+ * every GDR build, so a server on one track is never judged by the other's fix. Null when the
+ * build is not of this release.
+ */
+export function sqlServerTrackStart(build: string, major: number, track: 'GDR' | 'CU'): string | null {
+  const v = parseMicrosoftVersion(build);
+  if (!v || v[0] !== major) return null;
+  return track === 'GDR' ? `${major}.0.0.0` : `${major}.0.${Math.floor(v[2] / 1000) * 1000}.0`;
 }
 
 /** The product every Exchange Server release is imported as: heretix-cli reports it under this name. */
@@ -198,6 +233,17 @@ function productTargets(doc: CvrfDocument): Map<string, ProductTarget[]> {
         buildKind: 'file version',
         buildOf: b => (exchangeTrackStart(b) ? b : null),
         startOf: exchangeTrackStart,
+      }]);
+      continue;
+    }
+    const sql = parseSqlServerProduct(p.Value);
+    if (sql) {
+      targets.set(p.ProductID, [{
+        product: SQL_SERVER_PRODUCT,
+        buildKind: 'file version',
+        buildOf: b => (sqlServerTrackStart(b, sql.major, sql.track) ? b : null),
+        startOf: b => sqlServerTrackStart(b, sql.major, sql.track),
+        labelOf: () => `${sql.year} ${sql.track}`,
       }]);
       continue;
     }
@@ -252,6 +298,8 @@ interface ProductFix {
   product: string;
   /** First build of the line the fix bounds, for a product of several lines. */
   versionStart?: string;
+  /** The line's name in the solution text, when the start does not say it. */
+  label?: string;
   kb: string;
   fixedBuild: string;
   buildKind: ProductTarget['buildKind'];
@@ -322,6 +370,7 @@ export function buildMsrcAdvisories(doc: CvrfDocument, documentId: string): Norm
           const fix: ProductFix = {
             product: target.product,
             versionStart: target.startOf?.(build) ?? undefined,
+            label: target.labelOf?.(build) ?? undefined,
             kb: r.Description?.Value?.trim() ?? '',
             fixedBuild: build,
             buildKind: target.buildKind,
@@ -377,7 +426,7 @@ export function buildMsrcAdvisories(doc: CvrfDocument, documentId: string): Norm
       distroPriority: msrcSeverity,
       component: v.Notes?.find(n => n.Type === NOTE_TAG)?.Value?.trim() || undefined,
       url: `https://msrc.microsoft.com/update-guide/vulnerability/${cve}`,
-      solution: fixList.map(f => `${f.versionStart ? `${f.product} ${f.versionStart.replace(/\.0$/, '')}` : f.product}: ${f.kb ? `KB${f.kb}` : 'update'} (${f.buildKind} ${f.fixedBuild})`).join('; ') +
+      solution: fixList.map(f => `${f.label ? `${f.product} ${f.label}` : f.versionStart ? `${f.product} ${f.versionStart.replace(/\.0$/, '')}` : f.product}: ${f.kb ? `KB${f.kb}` : 'update'} (${f.buildKind} ${f.fixedBuild})`).join('; ') +
         ', or any later cumulative update',
       publishedAt: revisions.first,
       affectedProducts: fixList.map(f => ({

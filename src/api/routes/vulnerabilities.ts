@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../db/client.js';
 import { ecosystemsWithoutData } from '../../utils/osv-coverage.js';
-import { unknownExchangeBuilds } from '../../utils/exchange-coverage.js';
+import { unknownBuilds } from '../../utils/build-coverage.js';
 import { normalizeVersion } from '../../utils/version.js';
 import { compareRpmVersions } from '../../utils/rpm-version.js';
 import { compareDpkgVersions } from '../../utils/dpkg-version.js';
@@ -1478,8 +1478,8 @@ export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
 
       // An empty result for an ecosystem OSV has no record of says nothing about its packages.
       const noData = await ecosystemsWithoutData(packages.map(p => p.ecosystem));
-      // Same for an Exchange build whose cumulative update has no fix on record.
-      const unknownBuild = await unknownExchangeBuilds(packages);
+      // Same for a build of a product serviced in lines (Exchange, SQL Server) whose line has no fix on record.
+      const unknownBuild = await unknownBuilds(packages);
       return { results, coverage: { noData, ...(unknownBuild.length > 0 && { unknownBuild }) } };
     } catch (err) {
       if (!(err instanceof BatchTimeoutError)) throw err;
