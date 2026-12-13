@@ -45,6 +45,7 @@ export const WINDOWS_ROLE_FEATURES: Readonly<Record<string, readonly string[]>> 
   'Windows Server Update Service': ['UpdateServices-Services'],
   'Windows Internet Information Services': ['IIS-WebServer'],
   'Windows IIS': ['IIS-WebServer'],
+  'Microsoft Internet Information Services': ['IIS-WebServer'],
   'Active Directory Certificate Services (AD CS)': ['ADCertificateServicesRole'],
   'Windows Active Directory Certificate Services': ['ADCertificateServicesRole'],
   'Role: Windows Active Directory Certificate Services': ['ADCertificateServicesRole'],

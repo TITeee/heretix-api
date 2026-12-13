@@ -10,6 +10,7 @@ describe('requiredWindowsFeatures', () => {
 
   it('knows a role by each of the tags MSRC has used for it', () => {
     expect(requiredWindowsFeatures('Windows IIS')).toEqual(['IIS-WebServer']);
+    expect(requiredWindowsFeatures('Microsoft Internet Information Services')).toEqual(['IIS-WebServer']);
     expect(requiredWindowsFeatures('Role: Windows AD FS Server')).toEqual(['IdentityServer-SecurityTokenService']);
     expect(requiredWindowsFeatures('Windows Active Directory Certificate Services')).toEqual(['ADCertificateServicesRole']);
   });
