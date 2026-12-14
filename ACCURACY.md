@@ -73,12 +73,17 @@ pnpm validate:oracle-linux    # sweep mode: every Oracle Linux package (capped a
 | Product | Boundary points tested | TP | Precision | Recall | F1 |
 |---|---:|---:|---:|---:|---:|
 | Red Hat (RHEL 8+9) | 34,677 | 13,060,186 | 100.00% | 100.00% | 100.00% |
-| Oracle Linux | 38,695 | 4,843,975 | 99.97% | 100.00% | 99.99% |
+| Oracle Linux | 39,163 | 4,619,908 | 100.00% | 100.00% | 100.00% |
 
-*Measured 2026-12-09 with v0.11.0, right after importing each feed (`import:redhat`, `import:oracle-linux`), so the database and the live feed the ground truth is built from hold the same advisories. RHEL: no false positive or false negative at any of the 34,677 points. Oracle Linux: 1,441 false positives, no false negative. Two changes since the 2026-12-07 figures below closed the false negatives:*
+*RHEL measured 2026-12-09 with v0.11.0, right after importing each feed (`import:redhat`, `import:oracle-linux`), so the database and the live feed the ground truth is built from hold the same advisories: no false positive or false negative at any of the 34,677 points. Oracle Linux measured 2026-12-15, after the scheduled import, with the two changes below: no false positive or false negative at any of the 39,163 points (the 2026-12-09 run had 1,441 false positives, explained below). Two changes since the 2026-12-07 figures below closed the false negatives:*
 
 1. *#210: the RHEL 8 and RHEL 9 jobs share the source `red-hat`, and each replaced all of a shared advisory's rows (249 RHSAs cover both releases), so the job that ran last removed the other release's. Each job now replaces only its own release's rows.*
 2. *#211: both sweeps' ground truth compared a module stream's floor (`versionStart`, written without an epoch) with the queried version including its epoch (`1:20.11.1`), so it expected nothing for every epoch'd module package, while the search strips the epoch first (`stripRpmEpoch()`).*
+
+*What the 1,441 Oracle Linux false positives were, and what the sweep could not see (2026-12-15):*
+
+3. *The sweep's ground truth skipped the advisories that carry no CVE id (85 of Oracle's ELSAs: UEK kernel, GraalVM, docker-engine, kubernetes, and old Mozilla updates), while the search returns them under their ELSA id. All 1,438 false positives of the 2026-12-15 run, before the change, were such advisories (51 of them), so none was a search error. The ground truth now expects them under their ELSA id.*
+4. *A real error the sweep could not see, because its ground truth made the same comparison: Oracle's UEK advisories list packages the stock (Red Hat compatible) kernel ships under the same name (`bpftool` on Oracle Linux 8 and 9, `perf` and `python-perf` on 7), with a UEK fixed version (`5.15.0-100.76.15.el8uek`) above any stock version (`4.18.0-553.198.1.el8_10`). A fully updated stock `bpftool` on Oracle Linux 8 returned 3,724 results, all fixed in a UEK build. A fix now applies only to a build of its own kernel line (`uekFixApplies()`, `search-helpers.ts`), and the same query returns none. Unit tests, not the sweep, cover this rule. The sweep's true positives fell from 4,904,560 to 4,619,908 by those results.*
 
 *A sweep run against an older import counts every advisory the vendor added since as a false negative: on the same day, before re-importing, Oracle Linux gave 748,404 false negatives (Recall 84.55%) from 2,430 advisories added after the 2026-12-06 import, and RHEL 344 on 2026-12-07 from 14 advisories. Re-import first when measuring.*
 

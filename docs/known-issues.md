@@ -52,6 +52,10 @@ A RHEL build whose release carries no minor-release tag (`el9_8`), such as a GA 
 
 RHEL 10 fixes come from Red Hat's VEX data, which is sometimes not updated after an advisory ships. Measured in October 2026, about 0.2% of RHEL 10 (CVE, package) pairs had an older fix or no fix in VEX compared with Red Hat's CSAF advisories.
 
+### Oracle Linux: UEK and stock-kernel builds are told apart by the `uek` in the release
+
+A UEK fix (`5.15.0-100.76.15.el8uek`) applies only to a UEK build, and a stock-kernel fix only to a stock build, because both kernels ship some packages under the same name (`bpftool` on Oracle Linux 8 and 9, `perf` and `python-perf` on 7). A version that shows no distribution release (`5.15.0`, a package entered by hand) keeps the plain comparison, so a stock `bpftool` entered as a bare version still matches UEK fixes.
+
 ### Oracle Linux has no unfixed CVE data
 
 Oracle's OVAL feed only lists CVEs that have a fix. Oracle publishes CSAF VEX, but without a bulk archive or a documented product ID scheme, so it is not imported. Unfixed CVEs on Oracle Linux are not reported, and Oracle Linux results carry no `fixStatus`.
