@@ -23,6 +23,9 @@ import {
   compareGoOrEncoded,
   matchesRpmVersionRange,
   moduleFixApplies,
+  uekFixApplies,
+  isUekBuild,
+  rpmFixApplies,
   keepsRedHatRebuild,
   fixAboveInstalled,
   orderByEncoding,
@@ -728,6 +731,46 @@ describe('matchesRpmStyleOsvVersion', () => {
   });
 });
 
+describe('uekFixApplies', () => {
+  it('does not apply a UEK fix to a stock-kernel build of a package both kernels ship', () => {
+    // Real Oracle Linux 8: a fully updated stock bpftool is below every UEK fix by version alone.
+    expect(uekFixApplies('0:5.15.0-100.76.15.el8uek', '0:4.18.0-553.198.1.el8_10')).toBe(false);
+    expect(uekFixApplies('0:5.4.17-2136.300.7.el8uek', '0:4.18.0-553.el8_10')).toBe(false);
+    expect(uekFixApplies('0:4.1.12-124.20.3.el7uek', '0:3.10.0-1160.el7')).toBe(false);
+  });
+
+  it('does not apply a stock-kernel fix to a UEK build either', () => {
+    // UEK R1 on Oracle Linux 6 kept the 2.6.32 base: below the stock kernel's own fixes.
+    expect(uekFixApplies('0:2.6.32-754.35.1.el6', '0:2.6.32-300.39.1.el6uek')).toBe(false);
+  });
+
+  it('applies a fix to a build of the same kernel line', () => {
+    expect(uekFixApplies('0:5.15.0-100.76.15.el8uek', '0:5.15.0-100.76.14.el8uek')).toBe(true);
+    expect(uekFixApplies('0:4.18.0-553.200.1.el8_10', '0:4.18.0-553.198.1.el8_10')).toBe(true);
+  });
+
+  it('keeps the plain comparison where nothing says which kernel line a version is on', () => {
+    expect(uekFixApplies('0:5.15.0-100.76.15.el8uek', '5.15.0')).toBe(true);
+    expect(uekFixApplies('0:5.15.0-100.76.15.el8uek', '1.0')).toBe(true);
+    expect(uekFixApplies(null, '0:4.18.0-553.el8_10')).toBe(true);
+    // A UEK build against a fix that shows no distribution release: no basis to set it aside.
+    expect(uekFixApplies('2.0', '0:5.15.0-100.76.14.el8uek')).toBe(true);
+  });
+
+  it('reads the UEK marker from the release', () => {
+    expect(isUekBuild('0:5.15.0-100.76.15.el8uek')).toBe(true);
+    expect(isUekBuild('2.6.39-400.215.10.el6uek')).toBe(true);
+    expect(isUekBuild('0:4.18.0-553.el8_10')).toBe(false);
+    expect(isUekBuild(null)).toBe(false);
+  });
+
+  it('is part of whether a fix applies, with the module rule', () => {
+    expect(rpmFixApplies('0:5.15.0-100.76.15.el8uek', '0:4.18.0-553.el8_10')).toBe(false);
+    expect(rpmFixApplies('1:1.07-396.module+el8.10.0+21354+3ad137bb', '1:1.07-395.el8')).toBe(false);
+    expect(rpmFixApplies('0:4.18.0-553.200.1.el8_10', '0:4.18.0-553.198.1.el8_10')).toBe(true);
+  });
+});
+
 describe('matchesRpmVersionRange', () => {
   const row = (versionEnd: string | null, versionStart: string | null = null) => ({ versionStart, versionEnd });
 
@@ -739,6 +782,12 @@ describe('matchesRpmVersionRange', () => {
     // OVAL states "sudo is earlier than 0:1.9.15-8.p5.el10_0.2" — that exact
     // build is the patched one and must not be reported (CVE-2025-32463).
     expect(matchesRpmVersionRange(row('1.9.15-8.p5.el10_0.2'), '1.9.15-8.p5.el10_0.2')).toBe(false);
+  });
+
+  it('does not report a UEK fix against a stock-kernel build (and the reverse)', () => {
+    expect(matchesRpmVersionRange(row('0:5.15.0-100.76.15.el8uek'), '0:4.18.0-553.198.1.el8_10')).toBe(false);
+    expect(matchesRpmVersionRange(row('0:5.15.0-100.76.15.el8uek'), '0:5.15.0-100.76.14.el8uek')).toBe(true);
+    expect(matchesRpmVersionRange(row('0:2.6.32-754.35.1.el6'), '0:2.6.32-300.39.1.el6uek')).toBe(false);
   });
 
   it('excludes versions above the fix version', () => {

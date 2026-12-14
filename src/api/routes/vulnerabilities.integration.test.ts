@@ -204,6 +204,29 @@ describe('GET /api/v1/vulnerabilities/search', () => {
     expect(rhelEcosystem.body.results[0].externalId).toBe('CVE-2023-0568');
   });
 
+  it('keeps a UEK fix off a stock-kernel build of a package both kernels ship, and a stock fix off a UEK build', async () => {
+    // Oracle Linux 8: the UEK advisories list bpftool too (fixed in a UEK build), as the stock kernel's do,
+    // one of them with no CVE id at all. A fully updated stock bpftool matched every UEK fix by version
+    // alone (4.18.0 < 5.15.0): 3,724 results on live data.
+    const add = async (externalId: string, cveId: string | null, versionEnd: string) => {
+      const advisory = await prisma.advisoryVulnerability.create({ data: { source: 'oracle-linux', externalId, cveId, rawData: {} } });
+      await prisma.advisoryAffectedProduct.create({ data: { advisoryId: advisory.id, vendor: 'oracle-linux-8', product: 'bpftool', versionEnd } });
+    };
+    await add('ELSA-2022-26385', null, '0:5.15.0-100.76.15.el8uek');
+    await add('ELSA-2025-1001', 'CVE-2025-1001', '0:5.15.0-200.1.el8uek');
+    await add('ELSA-2025-2002', 'CVE-2025-2002', '0:4.18.0-553.200.1.el8_10');
+    const ids = async (version: string) =>
+      ((await search(app, `package=bpftool&version=${encodeURIComponent(version)}&ecosystem=${encodeURIComponent('Oracle Linux:8')}`)).body.results as { externalId: string }[])
+        .map((r) => r.externalId).sort();
+
+    // Stock kernel: only the stock fix, whether or not it is behind.
+    expect(await ids('0:4.18.0-553.198.1.el8_10')).toEqual(['ELSA-2025-2002']);
+    expect(await ids('0:4.18.0-553.200.1.el8_10')).toEqual([]);
+    // UEK build: only the UEK fixes, the one with no CVE id included.
+    expect(await ids('0:5.15.0-100.76.14.el8uek')).toEqual(['ELSA-2022-26385', 'ELSA-2025-1001']);
+    expect(await ids('0:5.15.0-100.76.15.el8uek')).toEqual(['ELSA-2025-1001']);
+  });
+
   it('finds an unfixed CVE on AlmaLinux/Rocky by borrowing Red Hat\'s own rows (ordinary package, and an unconditional VEX row on a module build)', async () => {
     // AlmaLinux and Rocky publish no unfixed/deferred status of their own
     // (confirmed 2026-11-26 against errata.almalinux.org / errata.rockylinux.org);

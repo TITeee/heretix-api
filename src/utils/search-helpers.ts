@@ -718,6 +718,33 @@ export function moduleFixApplies(fix: string | null | undefined, installed: stri
   return !isModuleBuild(fix) || !isPlainDistroBuild(installed);
 }
 
+/** Whether an EVR is an Oracle UEK (Unbreakable Enterprise Kernel) build: "5.15.0-100.76.15.el8uek". */
+export function isUekBuild(evr: string | null | undefined): boolean {
+  return !!evr && /uek/i.test(evr);
+}
+
+/**
+ * Whether a fix bound can apply to an installed build, with regard to the kernel line: Oracle's
+ * UEK is a second kernel with its own versions ("5.15.0-100.76.15.el8uek"), and its advisories list
+ * packages that the stock (Red Hat compatible) kernel ships under the same name too (bpftool on
+ * Oracle Linux 8 and 9, perf and python-perf on 7). A UEK fix is the fix for a UEK build only: a
+ * stock bpftool "4.18.0-553.198.1.el8_10" compares below every UEK fix, so without this a fully
+ * updated host reads as missing thousands of them. The other way too: a stock fix does not reach
+ * a UEK build (UEK R1's "2.6.32-300.el6uek" is below the stock "2.6.32-754.el6").
+ * A bare version ("18.2", a package entered by hand) says nothing about its kernel line and keeps
+ * the plain comparison.
+ */
+export function uekFixApplies(fix: string | null | undefined, installed: string): boolean {
+  if (!fix || !DISTRO_RELEASE_PATTERN.test(installed)) return true;
+  if (isUekBuild(fix)) return isUekBuild(installed);
+  return !isUekBuild(installed) || !DISTRO_RELEASE_PATTERN.test(fix);
+}
+
+/** moduleFixApplies() and uekFixApplies(): the fix is the one for this build's module stream and kernel line. */
+export function rpmFixApplies(fix: string | null | undefined, installed: string): boolean {
+  return moduleFixApplies(fix, installed) && uekFixApplies(fix, installed);
+}
+
 // Only a build whose release shows the distribution ("-395.el8", "-5.2.el8_10") is known
 // to be installed outside any module; a bare version ("18.2", a package entered by hand)
 // says nothing either way and keeps the plain comparison.
@@ -847,8 +874,9 @@ export function matchesRpmStyleOsvVersion(
 
   const hasRange = row.introducedVersion !== null || row.fixedVersion !== null || row.lastAffectedVersion !== null;
   if (!hasRange) return false;
-  // A module stream's fix does not reach a package installed outside any module (see moduleFixApplies()).
-  if (!moduleFixApplies(row.fixedVersion ?? row.lastAffectedVersion, version)) return false;
+  // A module stream's fix does not reach a package installed outside any module (see moduleFixApplies()),
+  // nor a UEK fix a stock-kernel build (see uekFixApplies()).
+  if (!rpmFixApplies(row.fixedVersion ?? row.lastAffectedVersion, version)) return false;
 
   // AlmaLinux/Rocky module builds: the build counter and hash differ between builds of one
   // stream's contexts, so they are dropped before comparing, as for the borrowed Red Hat
@@ -954,7 +982,7 @@ export function matchesRpmVersionRange(
   version: string,
 ): boolean {
   if (!row.versionEnd) return row.patchAvailable === false;
-  if (!moduleFixApplies(row.versionEnd, version)) return false;
+  if (!rpmFixApplies(row.versionEnd, version)) return false;
   // A build tagged with its minor-release stream ("el9_8") is judged against
   // that stream's own fix, not the newest one across streams: a fix that only
   // an older stream (EUS, E4S, ...) received does not reach it, and a build

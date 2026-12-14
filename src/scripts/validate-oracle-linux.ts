@@ -46,7 +46,7 @@ import 'dotenv/config';
 import axios from 'axios';
 import { compareRpmVersions, stripRpmEpoch } from '../utils/rpm-version.js';
 import { OracleLinuxFetcher } from '../worker/oracle-linux-fetcher.js';
-import { moduleFixApplies } from '../utils/search-helpers.js';
+import { rpmFixApplies } from '../utils/search-helpers.js';
 import {
   aggregateSweep, printSweepReport, filterBySource, diffSets,
   mapWithConcurrency, queryAllPages, bumpRpmVersion, dedupeSiblingProducts,
@@ -106,15 +106,18 @@ interface BoundaryPoint {
 /** Keys ground truth by (product, vendor) -- not product alone -- since the
  * same product name can carry independent fix histories per OL major. */
 function indexByProductAndVendor(
-  advisories: { cveId?: string; affectedProducts: { vendor: string; product: string; versionStart?: string; versionEnd?: string }[] }[],
+  advisories: { cveId?: string; externalId?: string; affectedProducts: { vendor: string; product: string; versionStart?: string; versionEnd?: string }[] }[],
 ): Map<string, RpmFixEntry[]> {
   const index = new Map<string, RpmFixEntry[]>();
   for (const adv of advisories) {
-    if (!adv.cveId) continue;
+    // An advisory with no CVE (Oracle's UEK, GraalVM and old Mozilla ELSAs) is returned by its own
+    // ELSA id, so it is expected under that id; skipping it counted every such result as a false positive.
+    const id = adv.cveId ?? adv.externalId;
+    if (!id) continue;
     for (const p of adv.affectedProducts) {
       if (!p.versionEnd) continue;
       const key = `${p.product} ${p.vendor}`;
-      const entry = { cveId: adv.cveId, versionEnd: p.versionEnd, versionStart: p.versionStart ?? null };
+      const entry = { cveId: id, versionEnd: p.versionEnd, versionStart: p.versionStart ?? null };
       const list = index.get(key);
       if (list) list.push(entry);
       else index.set(key, [entry]);
@@ -127,8 +130,8 @@ function expectedCVEsRpm(product: string, vendor: string, version: string, index
   const result = new Set<string>();
   for (const e of index.get(`${product} ${vendor}`) ?? []) {
     // A module stream's fix does not reach a build installed outside any module
-    // (moduleFixApplies(), search-helpers.ts), as in lib/accuracy-sweep.ts.
-    if (!moduleFixApplies(e.versionEnd, version)) continue;
+    // (rpmFixApplies(), search-helpers.ts), as in lib/accuracy-sweep.ts.
+    if (!rpmFixApplies(e.versionEnd, version)) continue;
     if (compareRpmVersions(version, e.versionEnd) >= 0) continue;
     // versionStart is an epoch-less module-stream floor ("20.0"): compare it without the
     // query's epoch, as matchesRpmVersionRange() does, or nodejs 1:18.x passes nodejs:20's floor.
