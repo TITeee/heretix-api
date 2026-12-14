@@ -56,13 +56,17 @@ RHEL 10 fixes come from Red Hat's VEX data, which is sometimes not updated after
 
 Oracle's OVAL feed only lists CVEs that have a fix. Oracle publishes CSAF VEX, but without a bulk archive or a documented product ID scheme, so it is not imported. Unfixed CVEs on Oracle Linux are not reported, and Oracle Linux results carry no `fixStatus`.
 
-### Unfixed CVEs on AlmaLinux, Rocky Linux and Alpine
+### Unfixed CVEs on AlmaLinux and Rocky Linux are Red Hat's judgement
 
-Their OSV data only lists fixed vulnerabilities, so unfixed ones are not reported.
+AlmaLinux and Rocky Linux publish only fixed vulnerabilities. Unfixed ones are reported from Red Hat's data for the same RHEL major, as a best-effort proxy: a result found only this way carries `source: "red-hat"` or `"advisory-redhat-vex"`, never the distro's own source. Where a rebuild differs from RHEL, Red Hat's judgement may not hold for it (see [data-sources.md](data-sources.md#commands); `pnpm validate:almalinux-redhat` measures the agreement).
+
+### Unfixed CVEs on Alpine
+
+Alpine's data only lists fixed vulnerabilities, so unfixed ones are not reported.
 
 ### Fix status coverage
 
-`fixStatus` comes from Red Hat VEX and the Debian security tracker only. Debian 11 is not in the tracker's export. Ubuntu's own fix policy (`ignored`, `deferred`) is not imported.
+`fixStatus` comes from Red Hat VEX (RHEL 8, 9 and 10), the Debian security tracker, the Ubuntu CVE Tracker (20.04, 22.04, 24.04 and 26.04) and Check Point (release lines out of support). Debian 11 is not in the Debian tracker's export, and an Ubuntu Pro (ESM) record carries no status, since the tracker keeps Pro's apart. Every other result returns `null`.
 
 ## Vendor advisories
 
