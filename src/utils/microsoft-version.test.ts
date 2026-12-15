@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { microsoftVersionToInt, parseMicrosoftVersion } from './microsoft-version.js';
+import { canonicalBuild, microsoftVersionToInt, parseMicrosoftVersion } from './microsoft-version.js';
 import { normalizeVersion } from './version.js';
 
 const int = (v: string) => {
@@ -46,5 +46,20 @@ describe('microsoftVersionToInt', () => {
       expect(int(a)).toBeLessThan(int(b));
       expect(normalizeVersion(a) as bigint).toBeLessThan(normalizeVersion(b) as bigint);
     }
+  });
+});
+
+describe('canonicalBuild', () => {
+  it('writes a build in one spelling, and a short one with its update revision 0', () => {
+    expect(canonicalBuild('10.0.26100.33917')).toBe('10.0.26100.33917');
+    expect(canonicalBuild(' 10.0.26100.33917 ')).toBe('10.0.26100.33917');
+    expect(canonicalBuild('10.0.20348')).toBe('10.0.20348.0');
+  });
+
+  it('refuses what is no build number', () => {
+    expect(canonicalBuild('7.4')).toBeNull();
+    expect(canonicalBuild('10.0.20348.5761.1')).toBeNull();
+    expect(canonicalBuild('Windows Server 2025')).toBeNull();
+    expect(canonicalBuild('')).toBeNull();
   });
 });

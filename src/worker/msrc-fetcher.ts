@@ -305,6 +305,8 @@ interface ProductFix {
   buildKind: ProductTarget['buildKind'];
   url?: string;
   supersedes?: string;
+  /** MSRC's SubType of the update ("Security Update", "Security Hotpatch Update", ...). */
+  subType?: string;
 }
 
 /** One fix per product, and per line of it for a product of several (an Exchange cumulative update). */
@@ -376,6 +378,7 @@ export function buildMsrcAdvisories(doc: CvrfDocument, documentId: string): Norm
             buildKind: target.buildKind,
             url: r.URL,
             supersedes: r.Supercedence,
+            subType: r.SubType,
           };
           if (r.SubType !== REGULAR_UPDATE) {
             hotpatches.push(fix);

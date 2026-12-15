@@ -41,3 +41,9 @@ export function microsoftVersionToInt(input: string): bigint | null {
   const [major, minor, build, ubr] = parts.map(n => BigInt(n)) as [bigint, bigint, bigint, bigint];
   return ((major * BigInt(SMALL_SLOT) + minor) * BigInt(LARGE_SLOT) + build) * BigInt(LARGE_SLOT) + ubr;
 }
+
+/** The build in one spelling ("10.0.26100.33917"; a short "10.0.20348" gets update revision 0), or null when it is no build number. */
+export function canonicalBuild(version: string): string | null {
+  const parts = parseMicrosoftVersion(version);
+  return parts ? parts.join('.') : null;
+}
