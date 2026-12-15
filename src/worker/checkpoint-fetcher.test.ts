@@ -439,6 +439,18 @@ describe('CheckpointFetcher.fetch: the articles', () => {
     expect(adv.affectedProducts[0]).toMatchObject({ versionStart: '81.20', lastAffected: '81.20.173' });
   });
 
+  it('does not ask for the article of an advisory that stores nothing, and reuses one the feed gives no `updated` for', async () => {
+    const quiet = { skId: 'sk9', cveId: 'CVE-9', products: [{ name: 'SmartConsole', version: 'R81.20', affected: 'Prior to build 656' }] };
+    const noUpdated = { ...advisory('sk8', 'CVE-8'), updated: undefined };
+    serve([quiet, noUpdated], {});
+    const previous = new Map<string, PreviousArticle>([['sk8/CVE-8', { updated: undefined, fetchedAt: Date.now() - 1000, solution: 'kept', fixedTakes: new Map() }]]);
+    const fetcher = new CheckpointFetcher(options(previous));
+    const out = await fetcher.fetch();
+    expect(articleCalls()).toEqual([]);
+    expect(out).toHaveLength(1);
+    expect(out[0].solution).toBe('kept');
+  });
+
   it('counts the advisories it leaves out by reason', async () => {
     serve([
       { skId: 'sk1', cveId: 'CVE-A', products: [] },

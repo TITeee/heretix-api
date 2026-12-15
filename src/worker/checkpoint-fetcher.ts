@@ -423,6 +423,17 @@ async function loadPreviousArticles(): Promise<Map<string, PreviousArticle>> {
   return previous;
 }
 
+/**
+ * Whether an advisory's article is worth asking for: it has a row to be stored (the article then
+ * gives its solution, mitigation and any fixed take) or a bare number the article could confirm.
+ * An advisory every product of which is not affected, or numbered another way, stores nothing,
+ * so its article is not asked for (and, with no stored row, would be asked for on every run).
+ */
+function wantsArticle(products: CheckpointProduct[]): boolean {
+  if (buildCheckpointAffectedProducts(products).length > 0) return true;
+  return products.some(p => /^\d+$/.test(asString(p.affected) ?? '') && !!parseVersionLine(asString(p.version) ?? ''));
+}
+
 export interface CheckpointFetcherOptions {
   /** What the last run stored per advisory; replaced in tests. */
   loadPrevious?: () => Promise<Map<string, PreviousArticle>>;
@@ -481,9 +492,10 @@ export class CheckpointFetcher implements AdvisoryFetcher {
       let detail: CheckpointDetail = {};
       let takes = new Map<string, number[]>();
       let fetchedAt: number | undefined;
-      if (url && products.length > 0) {
+      if (url && wantsArticle(products)) {
         const done = fetched.get(url);
-        const fresh = !!last && last.updated !== undefined && last.updated === updated
+        // `updated` is missing on a few entries of the feed: unchanged then means missing both times.
+        const fresh = !!last && last.updated === updated
           && last.fetchedAt !== undefined && Date.now() - last.fetchedAt < ARTICLE_MAX_AGE_MS;
         if (done?.ok) {
           detail = done.detail; takes = parseFixedTakes(detail.solution); fetchedAt = Date.now();
