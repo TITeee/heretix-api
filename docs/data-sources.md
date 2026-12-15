@@ -364,16 +364,20 @@ The search API behind zabbix.com's advisory page. Reads the CVE, Zabbix's own ZB
 
 [checkpoint-fetcher.ts](../src/worker/checkpoint-fetcher.ts) · `pnpm import:checkpoint` · daily 16:00 UTC
 
-The JSON API used by Check Point's advisory page, plus each sk article for its solution and mitigation. Each product row pairs a release line (`R81.20`) with a range of Jumbo Hotfix takes. An sk article covering several CVEs becomes one advisory per CVE (`<skId>/<cveId>`).
+The JSON API used by Check Point's advisory page, plus each sk article for its solution and mitigation. The feed's `url` is empty for its older advisories; the article is then read from its sk id (`https://support.checkpoint.com/results/sk/<skId>`), once per article for all the CVEs it covers. An article is asked for again only when the feed's `updated` of its advisory has moved or it was read more than 14 days ago; the words and takes read are kept (`rawData.articleCache` and the advisory's columns) and used meanwhile. The articles are asked for 0.5 s apart, and after three refusals in a row (403, 429) the run stops asking and keeps the last run's; a failed or refused article never blanks a solution or a fixed take already stored. An article that is gone (404) is counted, not a failure. Each product row pairs a release line (`R81.20`) with a range of Jumbo Hotfix takes. An sk article covering several CVEs becomes one advisory per CVE (`<skId>/<cveId>`).
 
 | `affected` | Stored as |
 |---|---|
 | `Prior to JHF Take N`, `Below take N` | Fixed in take N (`fixedVersion`) |
-| `Take N or below`, `Take N or lower` | Affected up to take N; no fixed take stated |
-| `All`, `Details in SK` | The whole release line is affected; no fixed take in the feed |
+| `Take N or below`, `or lower`, `and below` | Affected up to take N; no fixed take in the feed (the article may give one, below) |
+| `All`, `Details in SK` | The whole release line is affected; no fixed take in the feed (the article may give one, below) |
 | `None`, "Not Check Point's product CVE" | Not affected: no row |
 
-On an end-of-support line (`R80.40 (EOS)`) with no fixed take, the row carries `fixStatus: out_of_support`, since Check Point does not fix those lines. Harmony Endpoint `E8x.x` builds, SmartConsole and Quantum Spark build numbers, hardware/cloud rows and bare-number ranges are skipped rather than guessed.
+**The fixed take from the article.** For a row the feed gives no fixed take (`All`, `Details in SK`, `or below`), the article's solution is read for the Jumbo Hotfix takes that include the fix, in the four wordings found across the 80 articles of the feed ("Jumbo Hotfix Accumulator for R82.10 starting from Take 40", "R81.20 Jumbo Hotfix Accumulator Take 170", "Integrated in R81.20 ... Take 92", "R81.20 Jumbo Hotfix Take N"). The take is used only when the article names exactly one for the row's plain release line (not a dotted line such as `R81.10.X`, Spark's firmware), and when it does not contradict the feed (a `Take N or below` row needs a fix above N). A bare number in the feed (`166`) is read only when the article names the same take. Checked against the 250 rows whose fixed take the feed states itself: no disagreement. Anything else is left as the feed has it.
+
+On an end-of-support line (`R80.40 (EOS)`) with no fixed take, the row carries `fixStatus: out_of_support`, since Check Point does not fix those lines. Harmony Endpoint `E8x.x` builds, SmartConsole and Quantum Spark build numbers, hardware/cloud rows and bare-number ranges the article does not confirm are skipped rather than guessed.
+
+**What a run did and left out** is counted by reason in the job's result (`metadata.report`) and the log: `advisoryNoProducts`, `advisoryNotAffected`, `advisoryOtherNumbering`, `advisoryUnreadable` for whole advisories; `rowNotAffected`, `rowOtherNumbering`, `rowUnreadable`, `rowArticleConflict` and `rowFixFromArticle` for rows; `articleFetched`, `articleReused`, `articleKept`, `articleFailed`, `articleBlocked` and `articleNotFound` for the articles. A feed wording that is not read (`rowUnreadable`) is also logged as a warning with the wording, digits as N, so a new one shows up there first.
 
 ## Ivanti
 

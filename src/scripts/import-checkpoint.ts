@@ -21,10 +21,11 @@ async function main() {
         totalInserted: result.inserted,
         totalUpdated: result.updated,
         totalFailed: result.failed,
-        metadata: { fetchFailed: result.fetchFailed },
+        metadata: { fetchFailed: result.fetchFailed, ...(result.report && { report: result.report }) },
       },
     });
     console.log(`Done: ${result.succeeded} imported, ${result.failed} failed, ${result.fetchFailed} fetch failed (total: ${result.total})`);
+    if (result.report) console.log(`This run, by reason: ${JSON.stringify(result.report)}`);
   } catch (err) {
     await prisma.collectionJob.update({
       where: { id: job.id },
