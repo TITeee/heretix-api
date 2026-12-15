@@ -57,7 +57,9 @@ async function runAdvisory(source: string, fetcher: AdvisoryFetcher): Promise<Jo
     updated: result.updated,
     failed: result.failed,
     // Shown beside the job's status on the dashboard.
-    ...(result.fetchFailed > 0 && { metadata: { fetchFailed: result.fetchFailed } }),
+    ...((result.fetchFailed > 0 || result.report) && {
+      metadata: { ...(result.fetchFailed > 0 && { fetchFailed: result.fetchFailed }), ...(result.report && { report: result.report }) },
+    }),
   };
 }
 

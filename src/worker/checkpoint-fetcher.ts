@@ -80,10 +80,11 @@ export type AffectedRange =
   | { kind: 'range'; versionEnd?: string; lastAffected?: string };
 
 // Real "prior to"/"below" wording always pairs with a JHF (Jumbo Hotfix
-// Accumulator) take number in this data. Inclusive phrasing is "or below" or
+// Accumulator) take number in this data. Inclusive phrasing is "or below",
+// "and below" (sk1000302, 2026: four advisories were dropped for it) or
 // "or lower"; "or lowe" is a truncated "or lower" that appears in the live feed.
 const EXCLUSIVE_TAKE = /^(?:Prior to (?:JHF )?Take |Below [Tt]ake )(\d+)$/i;
-const INCLUSIVE_TAKE = /^Take (\d+) or (?:below|lower|lowe)$/i;
+const INCLUSIVE_TAKE = /^Take (\d+) (?:or|and) (?:below|lower|lowe)$/i;
 
 /**
  * Classifies one `products[].affected` string, given the release-line floor
@@ -140,6 +141,76 @@ export function parseAffected(affected: string, versionFloor: string): AffectedR
   return { kind: 'unparseable' };
 }
 
+// ─── Fixed takes stated in the sk article ─────────────────────
+
+/**
+ * Counts of what a run did, by reason, for the job's result and the log: a feed wording nothing
+ * here reads is otherwise dropped without a trace. Advisory-level keys start with "advisory",
+ * row-level ones with "row", article ones with "article".
+ */
+export type SkipReport = Record<string, number>;
+
+const bump = (report: SkipReport | undefined, key: string) => { if (report) report[key] = (report[key] ?? 0) + 1; };
+
+// "R81.20", "R82" and the like; not "R81.10.x" (a dotted line of another product, Spark's firmware)
+// and not "R80.30SP" (a different release): neither must ever stand for the plain line, so the
+// lookahead refuses a line that goes on.
+const ARTICLE_LINE = String.raw`(R\d+(?:\.\d+)?)(?![.\dA-Za-z])`;
+const ARTICLE_TAKE_WORDINGS: RegExp[] = [
+  new RegExp(String.raw`Jumbo Hotfix Accumulator for\s+${ARTICLE_LINE}\s+(?:starting from|since|from)\s+Take\s+(\d+)`, 'gi'),
+  new RegExp(String.raw`${ARTICLE_LINE}\s+(?:with\s+)?Jumbo Hotfix Accumulator\s+(?:General Availability\s+|Recommended\s+)?Take\s+(\d+)`, 'gi'),
+  new RegExp(String.raw`Integrated in\s+${ARTICLE_LINE}\s+Jumbo Hotfix Accumulator\s*-?\s*Take\s+(\d+)`, 'gi'),
+  new RegExp(String.raw`${ARTICLE_LINE}\s+Jumbo Hotfix\s+(?:from\s+)?Take\s+(\d+)`, 'gi'),
+];
+
+/**
+ * The Jumbo Hotfix takes a sk article's solution names, by release line (the floor, "81.20"; a
+ * bare "R82" is "82.0"): the takes that include the fix. Only the four wordings seen across the
+ * 80 articles of the live feed are read; any other wording yields nothing, never a guess.
+ * Checked against the 250 rows whose fixed take the feed states itself: no disagreement.
+ */
+export function parseFixedTakes(solution: string | undefined): Map<string, number[]> {
+  const takes = new Map<string, Set<number>>();
+  for (const wording of ARTICLE_TAKE_WORDINGS) {
+    for (const m of (solution ?? '').matchAll(wording)) {
+      const floor = parseVersionLine(m[1]);
+      if (!floor) continue;
+      const set = takes.get(floor) ?? new Set<number>();
+      set.add(Number(m[2]));
+      takes.set(floor, set);
+    }
+  }
+  return new Map([...takes].map(([floor, set]) => [floor, [...set].sort((a, b) => a - b)]));
+}
+
+// A plain release line, as a row's version: not a dotted line ("R81.10.X": Spark's firmware, where
+// a take of the gateway's R81.10 does not apply), end-of-support annotation allowed.
+const PLAIN_LINE = /^R\d+(?:\.\d+)?(?: \(EOS\))?$/i;
+
+/**
+ * Whether a row the feed gives no fix for can take one from the article: exactly one take for its
+ * line, and the feed's own words do not contradict it ("Take 118 or below" and an article fix at
+ * 118 cannot both be right: the row is left as the feed has it, and counted).
+ */
+function takeFromArticle(
+  version: string,
+  floor: string,
+  affected: string,
+  fixedTakes: Map<string, number[]> | undefined,
+): { take: number } | { conflict: true } | undefined {
+  const found = fixedTakes?.get(floor);
+  if (!found || found.length !== 1 || !PLAIN_LINE.test(version)) return undefined;
+  const take = found[0];
+  const ceiling = affected.match(/^Take (\d+) (?:or|and) (?:below|lower|lowe)$/i);
+  if (ceiling) return take > Number(ceiling[1]) ? { take } : { conflict: true };
+  if (affected === 'All' || affected === 'Details in SK') return { take };
+  // A bare number (sk1000118: 166, 126, 44) is read only where the article names the same take:
+  // two sources agreeing. Elsewhere it is a different thing (sk1000117's 17 and 10 are Spark
+  // builds, 0 is no take) and stays unread.
+  if (/^\d+$/.test(affected)) return Number(affected) === take ? { take } : undefined;
+  return undefined;
+}
+
 /**
  * An end-of-support release line ("R80.40 (EOS)") with no fix take: Check
  * Point does not ship fixes for these lines, so no fix will come. The
@@ -150,9 +221,15 @@ export function endOfSupportStatus(version: string, fixedTake: string | undefine
   return { fixStatus: 'out_of_support', fixStatusDetail: version };
 }
 
-/** Builds the AdvisoryAffectedProduct rows for one advisory's products[] list. */
+/**
+ * Builds the AdvisoryAffectedProduct rows for one advisory's products[] list. `fixedTakes` (from
+ * the sk article, parseFixedTakes()) fills the fixed take of a row the feed gives none for;
+ * `report` counts what is left out, by reason.
+ */
 export function buildCheckpointAffectedProducts(
   products: CheckpointProduct[],
+  fixedTakes?: Map<string, number[]>,
+  report?: SkipReport,
 ): NormalizedAdvisory['affectedProducts'] {
   const result: NormalizedAdvisory['affectedProducts'] = [];
 
@@ -163,10 +240,27 @@ export function buildCheckpointAffectedProducts(
     if (!name || !version || !affected) continue;
 
     const floor = parseVersionLine(version);
-    if (!floor) continue; // Hardware / Other / Cloud / E-series -- see parseVersionLine()
+    if (!floor) {
+      // Hardware / Other / Cloud / E-series -- see parseVersionLine(). Counted, unless the row says
+      // the product is not affected anyway.
+      const negative = parseAffected(affected, '0.0').kind === 'not-affected';
+      bump(report, negative ? 'rowNotAffected' : 'rowOtherNumbering');
+      continue;
+    }
 
-    const range = parseAffected(affected, floor);
-    if (range.kind === 'not-affected' || range.kind === 'unparseable') continue;
+    let range = parseAffected(affected, floor);
+    if (range.kind === 'not-affected') { bump(report, 'rowNotAffected'); continue; }
+
+    if (range.kind === 'unparseable' || (range.kind === 'range' && !range.versionEnd)) {
+      const fromArticle = takeFromArticle(version, floor, affected, fixedTakes);
+      if (fromArticle && 'take' in fromArticle) {
+        range = { kind: 'range', versionEnd: `${floor}.${fromArticle.take}` };
+        bump(report, 'rowFixFromArticle');
+      } else if (fromArticle) {
+        bump(report, 'rowArticleConflict');
+      }
+    }
+    if (range.kind === 'unparseable') { bump(report, 'rowUnreadable'); continue; }
 
     result.push({
       vendor: 'checkpoint',
@@ -257,6 +351,11 @@ export function parseCheckpointDetail(html: string): CheckpointDetail {
   };
 }
 
+/** An sk article's address, which the feed leaves empty for its older advisories. */
+export function articleUrl(skId: string): string | undefined {
+  return /^sk\d+$/i.test(skId) ? `https://support.checkpoint.com/results/sk/${skId}` : undefined;
+}
+
 export async function fetchCheckpointDetail(url: string): Promise<CheckpointDetail> {
   const { data: html } = await axios.get<string>(url, {
     timeout: 30000,
@@ -268,15 +367,83 @@ export async function fetchCheckpointDetail(url: string): Promise<CheckpointDeta
 
 // ─── AdvisoryFetcher implementation ───────────────────────────
 
+/**
+ * What a previous run kept of one advisory's article: its words (the columns of the advisory
+ * row) and the takes read from them (rawData.articleCache), with the feed's `updated` the
+ * advisory had then, to tell whether the article can have changed.
+ */
+export interface PreviousArticle {
+  updated?: number;
+  fetchedAt?: number;
+  solution?: string;
+  workaround?: string;
+  fixedTakes: Map<string, number[]>;
+}
+
+/** An article read again after this long even when the feed says the advisory did not change. */
+const ARTICLE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+/** After this many refusals in a row (403, 429) the run stops asking: the site is limiting it. */
+const BLOCKED_AFTER = 3;
+/** Pause between two articles asked for: about 40 s for the 76 of a first run, the site's own limit being unknown. */
+const DEFAULT_ARTICLE_PAUSE_MS = 500;
+
+function takesToJson(takes: Map<string, number[]>): Record<string, number[]> {
+  return Object.fromEntries(takes);
+}
+
+function takesFromJson(value: unknown): Map<string, number[]> {
+  const out = new Map<string, number[]>();
+  if (value && typeof value === 'object') {
+    for (const [floor, list] of Object.entries(value as Record<string, unknown>)) {
+      if (Array.isArray(list) && list.every((n): n is number => typeof n === 'number')) out.set(floor, list);
+    }
+  }
+  return out;
+}
+
+/** The articles' words and takes the last run stored, by advisory (externalId). */
+async function loadPreviousArticles(): Promise<Map<string, PreviousArticle>> {
+  // Loaded here, not at the top, so reading this module (its tests) opens no database connection.
+  const { prisma } = await import('../db/client.js');
+  const rows = await prisma.advisoryVulnerability.findMany({
+    where: { source: 'advisory-checkpoint' },
+    select: { externalId: true, solution: true, workaround: true, rawData: true },
+  });
+  const previous = new Map<string, PreviousArticle>();
+  for (const row of rows) {
+    const raw = (row.rawData ?? {}) as { updated?: unknown; articleCache?: { fetchedAt?: unknown; fixedTakes?: unknown } };
+    previous.set(row.externalId, {
+      updated: typeof raw.updated === 'number' ? raw.updated : undefined,
+      fetchedAt: typeof raw.articleCache?.fetchedAt === 'number' ? raw.articleCache.fetchedAt : undefined,
+      solution: row.solution ?? undefined,
+      workaround: row.workaround ?? undefined,
+      fixedTakes: takesFromJson(raw.articleCache?.fixedTakes),
+    });
+  }
+  return previous;
+}
+
+export interface CheckpointFetcherOptions {
+  /** What the last run stored per advisory; replaced in tests. */
+  loadPrevious?: () => Promise<Map<string, PreviousArticle>>;
+  /** Pause between two articles asked for; 0 in tests. */
+  articlePauseMs?: number;
+}
+
 export class CheckpointFetcher implements AdvisoryFetcher {
   private detailFailed = 0;
+  private report: SkipReport = {};
+
+  constructor(private readonly options: CheckpointFetcherOptions = {}) {}
 
   source(): string { return 'advisory-checkpoint'; }
   isCompleteSnapshot(): boolean { return true; }
   fetchFailedCount(): number { return this.detailFailed; }
+  runReport(): SkipReport { return { ...this.report }; }
 
   async fetch(): Promise<NormalizedAdvisory[]> {
     this.detailFailed = 0;
+    this.report = {};
     logger.info('Fetching Check Point security advisories');
     const { data, status } = await axios.get<CheckpointAdvisory[]>(ADVISORIES_URL, {
       timeout: 30000,
@@ -288,7 +455,14 @@ export class CheckpointFetcher implements AdvisoryFetcher {
       throw new Error(`Check Point advisory API returned HTTP ${status} without an advisory list`);
     }
 
+    const previous = await (this.options.loadPrevious ?? loadPreviousArticles)();
+    const pauseMs = this.options.articlePauseMs ?? DEFAULT_ARTICLE_PAUSE_MS;
     const results: NormalizedAdvisory[] = [];
+    // One article serves every CVE of its sk (sk182899 covers 7): asked for once per run.
+    const fetched = new Map<string, { detail: CheckpointDetail; ok: boolean }>();
+    const unreadable = new Set<string>();
+    let refusedInARow = 0;
+    let asked = 0;
 
     for (const adv of data) {
       const skId = asString(adv.skId);
@@ -296,18 +470,80 @@ export class CheckpointFetcher implements AdvisoryFetcher {
       if (!skId) continue;
 
       const products = Array.isArray(adv.products) ? (adv.products as CheckpointProduct[]) : [];
-      const affectedProducts = buildCheckpointAffectedProducts(products);
-      if (affectedProducts.length === 0) continue;
+      const externalId = cveId ? `${skId}/${cveId}` : skId;
+      // The feed's `url` is empty for older advisories; the article is at the same address pattern.
+      const url = asString(adv.url) ?? articleUrl(skId);
+      const updated = typeof adv.updated === 'number' ? adv.updated : undefined;
+      const last = previous.get(externalId);
 
-      const url = asString(adv.url);
+      // The article's words and takes: the ones read this run, else what the last run kept. A
+      // failed or refused request must never blank a solution or a fixed take that was there.
       let detail: CheckpointDetail = {};
-      if (url) {
-        try {
-          detail = await fetchCheckpointDetail(url);
-        } catch (err) {
-          this.detailFailed++;
-          logger.warn({ err, skId, url }, 'Failed to fetch Check Point advisory detail page');
+      let takes = new Map<string, number[]>();
+      let fetchedAt: number | undefined;
+      if (url && products.length > 0) {
+        const done = fetched.get(url);
+        const fresh = !!last && last.updated !== undefined && last.updated === updated
+          && last.fetchedAt !== undefined && Date.now() - last.fetchedAt < ARTICLE_MAX_AGE_MS;
+        if (done?.ok) {
+          detail = done.detail; takes = parseFixedTakes(detail.solution); fetchedAt = Date.now();
+        } else if (fresh && !done) {
+          // The advisory has not changed since the article was read: ask for nothing.
+          detail = { solution: last.solution, workaround: last.workaround }; takes = last.fixedTakes; fetchedAt = last.fetchedAt;
+          bump(this.report, 'articleReused');
+        } else {
+          let ok = false;
+          if (!done && refusedInARow >= BLOCKED_AFTER) {
+            bump(this.report, 'articleBlocked');
+          } else if (!done) {
+            if (asked++ > 0 && pauseMs > 0) await new Promise(resolve => setTimeout(resolve, pauseMs));
+            try {
+              detail = await fetchCheckpointDetail(url);
+              ok = true;
+              refusedInARow = 0;
+              bump(this.report, 'articleFetched');
+            } catch (err) {
+              const code = axios.isAxiosError(err) ? err.response?.status : undefined;
+              if (code === 404) {
+                // An article that is gone: nothing to read, and not a failure of the run.
+                bump(this.report, 'articleNotFound');
+                refusedInARow = 0;
+              } else {
+                this.detailFailed++;
+                bump(this.report, 'articleFailed');
+                refusedInARow = code === 403 || code === 429 ? refusedInARow + 1 : 0;
+                logger.warn({ err: { message: (err as Error).message, status: code }, skId, url }, 'Failed to fetch Check Point advisory detail page');
+              }
+            }
+            fetched.set(url, { detail, ok });
+          }
+          if (ok) {
+            takes = parseFixedTakes(detail.solution); fetchedAt = Date.now();
+          } else if (last) {
+            // Not read this run: keep what was there, so a limited site does not erase it.
+            detail = { solution: last.solution, workaround: last.workaround }; takes = last.fixedTakes; fetchedAt = last.fetchedAt;
+            bump(this.report, 'articleKept');
+          }
         }
+      }
+
+      const before = { ...this.report };
+      const affectedProducts = buildCheckpointAffectedProducts(products, takes, this.report);
+      // A feed wording that was not read: kept for the log (digits as N) so a new one stands out.
+      for (const p of products) {
+        const affected = asString(p.affected);
+        const version = asString(p.version);
+        if (affected && version && parseVersionLine(version) && parseAffected(affected, '0.0').kind === 'unparseable') {
+          unreadable.add(affected.replace(/\d+/g, 'N'));
+        }
+      }
+      if (affectedProducts.length === 0) {
+        const added = (key: string) => (this.report[key] ?? 0) - (before[key] ?? 0);
+        bump(this.report, products.length === 0 ? 'advisoryNoProducts'
+          : added('rowUnreadable') > 0 ? 'advisoryUnreadable'
+          : added('rowOtherNumbering') > 0 ? 'advisoryOtherNumbering'
+          : 'advisoryNotAffected');
+        continue;
       }
 
       results.push({
@@ -317,21 +553,30 @@ export class CheckpointFetcher implements AdvisoryFetcher {
         // Keying on the bare skId collapsed all but the last-processed one
         // into a single upserted row -- same composite-id fix already applied
         // to Sophos/Broadcom for the same "one bulletin, several CVEs" shape.
-        externalId: cveId ? `${skId}/${cveId}` : skId,
+        externalId,
         cveId,
         summary: asString(adv.summary),
         severity: SEVERITY_MAP[asString(adv.cpSeverity)?.toLowerCase() ?? ''],
         cvssScore: typeof adv.cvss === 'number' ? adv.cvss : undefined,
-        url,
+        url: asString(adv.url) ?? url,
         solution: detail.solution,
         workaround: detail.workaround,
         publishedAt: typeof adv.published === 'number' ? new Date(adv.published) : undefined,
         affectedProducts,
-        rawData: adv,
+        // The feed's entry, and what was read of its article (the takes, when): the next run reuses
+        // them while the advisory is unchanged, and when the site refuses the article.
+        rawData: { ...adv, ...(fetchedAt !== undefined && { articleCache: { fetchedAt, fixedTakes: takesToJson(takes) } }) },
       });
     }
 
-    logger.info({ total: data.length, succeeded: results.length, detailFailed: this.detailFailed }, 'Check Point advisory fetch complete');
+    logger.info({ total: data.length, succeeded: results.length, detailFailed: this.detailFailed, report: this.report }, 'Check Point advisory fetch complete');
+    if ((this.report.rowUnreadable ?? 0) > 0) {
+      // Rows whose "affected" wording nothing here reads: a new wording of the feed shows up here first.
+      logger.warn({ wordings: [...unreadable].sort(), rows: this.report.rowUnreadable }, 'Check Point rows with an affected wording that was not read');
+    }
+    if ((this.report.articleBlocked ?? 0) > 0) {
+      logger.warn({ blocked: this.report.articleBlocked }, 'Check Point refused the articles several times in a row: the rest were not asked for, the last run\'s kept');
+    }
     return results;
   }
 }

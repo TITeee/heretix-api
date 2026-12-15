@@ -77,6 +77,13 @@ export interface AdvisoryFetcher {
    */
   fetchFailedCount?(): number;
   /**
+   * What this run did and left out, by reason (counts), for fetchers whose feed has entries they
+   * deliberately or unavoidably do not turn into rows, or that read a second source per advisory
+   * (Check Point's articles). Shown in the job's result, so a new wording of the feed that nothing
+   * reads is seen as a number that moved, not as a quiet dip.
+   */
+  runReport?(): Record<string, number>;
+  /**
    * The one vendor this instance writes into affectedProducts, when other instances
    * of the same source write other vendors' rows under the same advisory ids. Red
    * Hat's RHEL 8 and RHEL 9 feeds are read by two jobs under one source, and one
@@ -353,6 +360,7 @@ export async function runAdvisoryFetcher(fetcher: AdvisoryFetcher): Promise<{
   failed: number;
   fetchFailed: number;
   pruned: number;
+  report?: Record<string, number>;
 }> {
   const source = fetcher.source();
   const vendorScope = fetcher.vendorScope?.();
@@ -409,5 +417,6 @@ export async function runAdvisoryFetcher(fetcher: AdvisoryFetcher): Promise<{
     logger.warn({ source, fetchFailed }, 'Some items failed to fetch this run — CollectionJob total is undercounted');
   }
   logger.info({ source, total: advisories.length, succeeded, failed, fetchFailed, pruned }, 'Advisory fetcher completed');
-  return { total: advisories.length, succeeded, inserted, updated, failed, fetchFailed, pruned };
+  const report = fetcher.runReport?.();
+  return { total: advisories.length, succeeded, inserted, updated, failed, fetchFailed, pruned, ...(report && Object.keys(report).length > 0 && { report }) };
 }

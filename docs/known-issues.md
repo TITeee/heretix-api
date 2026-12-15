@@ -101,7 +101,7 @@ Sophos detail pages expose no structured version data, so only CVE IDs and sever
 
 ### Check Point rows without a fixed take
 
-For `All` and `Details in SK` rows on supported release lines, the feed states no fixed take; for `Details in SK` it is only in the sk article, which is not parsed. These rows report no `fixedVersion`. Release lines that use other numbering (Harmony Endpoint `E8x.x`, SmartConsole and Quantum Spark builds) are not imported.
+For `All`, `Details in SK` and `Take N or below` rows on supported release lines, the feed states no fixed take. It is read from the sk article when the article names exactly one take for the line in one of its four usual wordings ([Check Point](data-sources.md#check-point)); otherwise the row reports no `fixedVersion`. Release lines that use other numbering are not imported: Harmony Endpoint `E8x.x`, SmartConsole builds and Quantum Spark / Spark Firewall firmware (`Prior to R80.20.02`, `R81.10.16 and below`, and bare numbers on `R81.10.X`). The job's result counts what it left out, by reason.
 
 ### Broadcom legacy advisories
 
