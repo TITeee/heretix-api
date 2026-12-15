@@ -8,8 +8,9 @@ import { normalizeVersion } from '../../utils/version.js';
 import { compareRpmVersions } from '../../utils/rpm-version.js';
 import { compareDpkgVersions } from '../../utils/dpkg-version.js';
 import { parseGoVersion, canonicalGoToolchainVersion } from '../../utils/go-version.js';
-import { VENDORS_WITH_OWN_VERSION_ORDER, OWN_VERSION_ORDER_SOURCES, encodeAdvisoryVersion } from '../../utils/advisory-version.js';
+import { VENDORS_WITH_OWN_VERSION_ORDER, OWN_VERSION_ORDER_SOURCES, MICROSOFT_VENDOR, encodeAdvisoryVersion } from '../../utils/advisory-version.js';
 import { ORACLE_VENDOR } from '../../utils/oracle-version.js';
+import { hotpatchClearedAdvisories } from '../../utils/hotpatch.js';
 import { type FixStatus, type FixStatusInfo, debianTrackerStatus, ubuntuTrackerStatus } from '../../utils/fix-status.js';
 import { parseCPE } from '../../utils/cpe.js';
 import { expandProductAliases, oracleProductPrefixes } from '../../config/product-aliases.js';
@@ -578,7 +579,14 @@ async function searchAdvisory(
     },
   });
 
-  return rows.map(r => {
+  // A Windows Server on the hotpatch track at a hotpatch build has the fixes of its hotpatch month, which
+  // the regular builds those rows are bounded by lie above (utils/hotpatch.ts).
+  const windowsRows = version ? rows.filter(r => r.vendor === MICROSOFT_VENDOR) : [];
+  const fixedByHotpatch = windowsRows.length > 0
+    ? await hotpatchClearedAdvisories(expandProductAliases(product), version!, windowsRows.map(r => r.advisory.id))
+    : new Set<string>();
+
+  return rows.filter(r => !(r.vendor === MICROSOFT_VENDOR && fixedByHotpatch.has(r.advisory.id))).map(r => {
     const adv = r.advisory;
     const fixedVersion = fixAboveInstalled(r.versionFixed ?? null, version, orderByEncoding(v => encodeAdvisoryVersion(r.vendor, v), !ownOrderInts.has(r.vendor)));
     const approximateMatch = version === undefined

@@ -110,6 +110,20 @@ describe('buildMsrcAdvisories', () => {
     expect((adv.rawData as { hotpatchFixes: unknown[] }).hotpatchFixes).toHaveLength(1);
   });
 
+  it('records the kind of each update beside its build, so a hotpatch is told from a rollup', () => {
+    const [adv] = buildMsrcAdvisories(doc([{
+      CVE: 'CVE-2025-29828',
+      Remediations: [
+        { Type: 2, SubType: 'Security Hotpatch Update', Description: { Value: '5060525' }, FixedBuild: '10.0.20348.3745', ProductID: ['11923'] },
+        { Type: 2, SubType: 'Monthly Rollup', Description: { Value: '5060527' }, FixedBuild: '10.0.20348.3750', ProductID: ['11923'] },
+        regular('5060526', '10.0.20348.3807', ['11923']),
+      ],
+    }]), '2025-Jun');
+    const raw = adv.rawData as { hotpatchFixes: { subType: string }[]; fixes: { subType: string }[] };
+    expect(raw.hotpatchFixes.map(f => f.subType)).toEqual(['Security Hotpatch Update', 'Monthly Rollup']);
+    expect(raw.fixes.map(f => f.subType)).toEqual(['Security Update']);
+  });
+
   it('takes the lower build when two regular updates fix the same product', () => {
     // October 2026, Windows Server 2016: the monthly update and an out-of-band one.
     const [adv] = buildMsrcAdvisories(doc([{

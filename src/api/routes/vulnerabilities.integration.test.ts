@@ -564,6 +564,51 @@ describe('GET /api/v1/vulnerabilities/search', () => {
     expect(body.coverage.unknownBuild).toEqual([expect.objectContaining({ package: 'Microsoft SQL Server', version: '12.0.6024.0' })]);
   });
 
+  it('reads a Windows Server at a hotpatch build as fixed for its hotpatch month, and leaves every other build to the regular updates', async () => {
+    // WS2025 builds as MSRC lays them out: regular 33,822 < hotpatch 33,917 < regular 33,991 (utils/hotpatch.ts).
+    const hotpatch = (build: string) => ({ product: 'Windows Server 2025', kb: '1', fixedBuild: build, buildKind: 'OS build', subType: 'Security Hotpatch Update' });
+    const add = (cve: string, regular: string, hotpatchBuilds: string[], rawExtra: object = {}) =>
+      importAdvisoryData({
+        externalId: cve,
+        cveId: cve,
+        severity: 'HIGH',
+        rawData: { hotpatchFixes: hotpatchBuilds.map(hotpatch), ...rawExtra },
+        affectedProducts: [{ vendor: 'microsoft', product: 'Windows Server 2025', versionEnd: regular, versionFixed: regular, patchAvailable: true }],
+      }, 'advisory-microsoft');
+    // Fixed in the hotpatch month (regular 33,991, hotpatch 33,917), by a later out-of-band hotpatch,
+    // by a regular update only, and one the regular update fixed before.
+    await add('CVE-2026-9001', '10.0.26100.33991', ['10.0.26100.33917']);
+    await add('CVE-2026-9002', '10.0.26100.33991', ['10.0.26100.33922']);
+    await add('CVE-2026-9003', '10.0.26100.34029', []);
+    await add('CVE-2026-9004', '10.0.26100.33822', []);
+    // A build that is a regular update's and also a hotpatch's names no track.
+    await add('CVE-2026-9005', '10.0.26100.33991', ['10.0.26100.33822']);
+    // The spellings of an older MSRC document ("SecurityHotpatchUpdate") and Azure's count as hotpatches.
+    await add('CVE-2026-9007', '10.0.26100.33991', ['10.0.26100.33910'], {});
+    await prisma.advisoryVulnerability.updateMany({ where: { externalId: 'CVE-2026-9007' }, data: { rawData: { hotpatchFixes: [{ ...hotpatch('10.0.26100.33910'), subType: 'SecurityHotpatchUpdate' }] } } });
+    // MSRC kinds that are no hotpatch ("Monthly Rollup") do not make a build one.
+    await importAdvisoryData({
+      externalId: 'CVE-2026-9006', cveId: 'CVE-2026-9006', severity: 'HIGH',
+      rawData: { hotpatchFixes: [{ ...hotpatch('10.0.26100.33900'), subType: 'Monthly Rollup' }] },
+      affectedProducts: [{ vendor: 'microsoft', product: 'Windows Server 2025', versionEnd: '10.0.26100.33991', versionFixed: '10.0.26100.33991', patchAvailable: true }],
+    }, 'advisory-microsoft');
+
+    const hits = async (build: string) =>
+      ((await search(app, `package=Windows%20Server%202025&version=${build}&ecosystem=advisory`)).body.results as { externalId: string }[]).map(r => r.externalId).sort();
+
+    // The hotpatch build 33,917 reached the hotpatch fixes at or below it (9001, and 9005's at 33,822); the later
+    // hotpatch's (9002), the regular-only one (9003) and the kind that is no hotpatch (9006) are still open.
+    expect(await hits('10.0.26100.33917')).toEqual(['CVE-2026-9002', 'CVE-2026-9003', 'CVE-2026-9006']);
+    // (9007's hotpatch fix at 33,910, in the older spelling, is cleared too.)
+    // The later hotpatch build clears 9002 too.
+    expect(await hits('10.0.26100.33922')).toEqual(['CVE-2026-9003', 'CVE-2026-9006']);
+    // The regular builds, as before: 33,822 is also a hotpatch build here (CVE-2026-9005) and so names no track.
+    expect(await hits('10.0.26100.33822')).toEqual(['CVE-2026-9001', 'CVE-2026-9002', 'CVE-2026-9003', 'CVE-2026-9005', 'CVE-2026-9006', 'CVE-2026-9007']);
+    expect(await hits('10.0.26100.33991')).toEqual(['CVE-2026-9003']);
+    // A build between the regular ones that no hotpatch has (a preview update, say) keeps the regular comparison.
+    expect(await hits('10.0.26100.33950')).toEqual(['CVE-2026-9001', 'CVE-2026-9002', 'CVE-2026-9003', 'CVE-2026-9005', 'CVE-2026-9006', 'CVE-2026-9007']);
+  });
+
   it('compares Windows Server builds by build and UBR, and returns Microsoft\'s rating', async () => {
     // Shape MsrcFetcher writes: affected below the October 2026 update's build.
     await importAdvisoryData({
