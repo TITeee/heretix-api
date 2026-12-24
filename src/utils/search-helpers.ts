@@ -649,6 +649,11 @@ const BORROWED_RPM_ECOSYSTEM_PREFIXES = ['AlmaLinux:', 'Rocky Linux:'];
 // below", before any row is fetched.
 const MODULE_BUILD_PATTERN = /\.module[_+]el\d/i;
 
+/** AlmaLinux and Rocky Linux: the ecosystems that borrow Red Hat's rows (see RPM_ECOSYSTEM_VENDOR). */
+export function isBorrowedRpmEcosystem(ecosystem: string | undefined): boolean {
+  return !!ecosystem && BORROWED_RPM_ECOSYSTEM_PREFIXES.some(p => ecosystem.startsWith(p));
+}
+
 export function isBorrowedRedHatModuleBuild(ecosystem: string | undefined, version: string | undefined): boolean {
   if (!ecosystem || !version) return false;
   return BORROWED_RPM_ECOSYSTEM_PREFIXES.some(p => ecosystem.startsWith(p)) && MODULE_BUILD_PATTERN.test(version);
@@ -910,6 +915,56 @@ export function dropRowsFixedBySibling<R extends { vulnerabilityId: string; pack
   }
   if (fixed.size === 0) return matched;
   return matched.filter(r => !fixed.has(`${r.vulnerabilityId}\u001f${r.packageName}`));
+}
+
+/**
+ * The upstream version line of an RPM build: the first two parts of its version, without
+ * epoch or release ("2:1.33.15-2.module_el8..." -> "1.33", "1-82.module..." -> "1").
+ */
+export function rpmVersionLine(evr: string): string {
+  const withoutEpoch = evr.includes(':') ? evr.slice(evr.indexOf(':') + 1) : evr;
+  const version = withoutEpoch.split('-')[0];
+  return version.split('.').slice(0, 2).join('.');
+}
+
+/**
+ * The vulnerabilities (master ids) that the distribution's own records, AlmaLinux's or
+ * Rocky Linux's, call fixed for this build: a record of this package whose fix applies to it
+ * (rpmFixApplies()) and that it has reached. Red Hat's rows, borrowed for what these
+ * distributions do not publish, are not applied to these: the distribution's own statement
+ * about its own package comes first. A Red Hat VEX "affected" with no fix (CVE-2026-98276,
+ * which AlmaLinux fixed itself in ALSA-2026:A026) or one read for the wrong module stream
+ * (CVE-2024-24786, buildah) otherwise raised a finding the distribution says is fixed.
+ *
+ * For a module build the fix must also be of its upstream version line (rpmVersionLine()):
+ * module streams of one package sit side by side (php 7.4, 8.0, 8.2), and a fix of one stream
+ * says nothing about a newer one.
+ */
+export function distroFixedMasters<R extends { fixedVersion: string | null; vulnerability: { masterVulnId: string | null } }>(
+  rows: R[],
+  version: string,
+  moduleAware: boolean,
+): Set<string> {
+  const fixed = new Set<string>();
+  const cmp = moduleAware ? (a: string, b: string) => compareBorrowedModuleBuild(a, b, true) : compareRpmVersions;
+  for (const r of rows) {
+    const master = r.vulnerability.masterVulnId;
+    if (!master || !r.fixedVersion) continue;
+    if (!rpmFixApplies(r.fixedVersion, version)) continue;
+    if (isModuleBuild(version) && rpmVersionLine(r.fixedVersion) !== rpmVersionLine(version)) continue;
+    const c = cmp(version, r.fixedVersion);
+    if (c !== null && c >= 0) fixed.add(master);
+  }
+  return fixed;
+}
+
+/**
+ * A borrowed Red Hat VEX statement that the package is unfixed (affected, deferred, will not
+ * fix, ...): the only Red Hat results distroFixedMasters() may set aside. A Red Hat row with a
+ * fix (an RHSA, or a RHEL 10 VEX fix) is not one.
+ */
+export function isBorrowedUnfixedStatement(r: Pick<VulnerabilityResult, 'sources' | 'fixStatus'>): boolean {
+  return r.sources[0] === 'red-hat-vex' && !!r.fixStatus;
 }
 
 /**

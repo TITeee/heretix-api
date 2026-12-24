@@ -42,6 +42,9 @@ import {
   matchesRpmStyleOsvVersion,
   excludeLowPriorityUnfixed,
   dropRowsFixedBySibling,
+  distroFixedMasters,
+  isBorrowedRpmEcosystem,
+  isBorrowedUnfixedStatement,
   matchesGoVersion,
   compareGoOrEncoded,
   matchesRpmVersionRange,
@@ -207,6 +210,9 @@ async function searchOSV(
   versionInt: bigint | null,
   ecosystem: string | undefined,
   source: SourcePackageRef = {},
+  // Filled, for an AlmaLinux / Rocky Linux build, with the vulnerabilities its own records call
+  // fixed for it (distroFixedMasters()), so that Red Hat's borrowed rows are not applied to them.
+  distroFixed?: Set<string>,
 ): Promise<VulnerabilityResult[]> {
   const isDistro = ecosystem ? isDistroEcosystem(ecosystem) : false;
   const isDpkgStyle = !!(ecosystem && isDpkgStyleDistro(ecosystem));
@@ -303,6 +309,10 @@ async function searchOSV(
       : useGoRange
         ? rows.filter(r => (r.versionType === 'versions' ? r.affectedVersions.includes(version!) : matchesGoVersion(r, version!)))
         : rows;
+
+  if (distroFixed && useRpmRangeFallback && isBorrowedRpmEcosystem(ecosystem)) {
+    for (const id of distroFixedMasters(rows, version!, isBorrowedRedHatModuleBuild(ecosystem, version))) distroFixed.add(id);
+  }
 
   const trackerStatus = await trackerStatusFor(filteredRows);
   const fixOrder: VersionOrder = isDpkgStyle
@@ -1065,14 +1075,15 @@ async function searchAllVulnerabilities(
     // name them in other ways, if at all.
     const isWordPress = isWordPressEcosystem(normalizedEcosystem);
 
-    const [osvResults, nvdResults, advisoryResults, cnaResults] = isWordPress
+    const distroFixed = new Set<string>();
+    const [osvResults, nvdResults, borrowedOrAdvisoryResults, cnaResults] = isWordPress
       ? [[], [], await searchAdvisory(packageName, version, WORDPRESS_VENDOR), []]
       : isProductEcosystem(normalizedEcosystem)
         // A product outside any package manager (isProductEcosystem()): NVD and the CVE records
         // by name, with no ecosystem to filter NVD on.
         ? await Promise.all([[], searchNVD(packageName, version, versionInt, undefined), [], searchCna(packageName, version)])
         : await Promise.all([
-          isCatalog ? Promise.resolve([]) : searchOSV(packageName, version, versionInt, normalizedEcosystem, source),
+          isCatalog ? Promise.resolve([]) : searchOSV(packageName, version, versionInt, normalizedEcosystem, source, distroFixed),
           isDistro || isLanguage ? Promise.resolve([]) : searchNVD(packageName, version, versionInt, normalizedEcosystem),
           // A product the vendor advisories are asked about by name (ecosystem "advisory") is
           // searched there even when a catalog entry names it for NVD: Exchange Server is both.
@@ -1081,6 +1092,16 @@ async function searchAllVulnerabilities(
             : (isDistro || isLanguage ? Promise.resolve([]) : searchAdvisory(packageName, version)),
           isDistro || isLanguage || isAdvisoryOnly ? Promise.resolve([]) : searchCna(packageName, version),
         ]);
+
+    // AlmaLinux / Rocky Linux: Red Hat's VEX is borrowed for what the distribution does not
+    // publish, its unfixed statements, so none of those is applied to a vulnerability the
+    // distribution's own records call fixed for this build (distroFixedMasters()), unless its
+    // records also still match it. A Red Hat row with a fix stays: a fix newer than the
+    // distribution's (Red Hat's second fix of an incomplete one) is one it may not have yet.
+    const osvMatched = new Set(osvResults.map((r) => r.id));
+    const advisoryResults = distroFixed.size === 0
+      ? borrowedOrAdvisoryResults
+      : borrowedOrAdvisoryResults.filter((r) => !(isBorrowedUnfixedStatement(r) && distroFixed.has(r.id) && !osvMatched.has(r.id)));
 
     const fixOrder: VersionOrder = normalizedEcosystem && isDpkgStyleDistro(normalizedEcosystem)
       ? compareDpkgVersions

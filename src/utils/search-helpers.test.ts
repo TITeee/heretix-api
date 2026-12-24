@@ -46,6 +46,9 @@ import {
   suggestVendorVariants,
   escapeLikePattern,
   type VulnerabilityResult,
+  distroFixedMasters,
+  isBorrowedUnfixedStatement,
+  rpmVersionLine,
 } from './search-helpers.js';
 import { encodeAdvisoryVersion, BROADCOM_VENDOR } from './advisory-version.js';
 
@@ -1262,3 +1265,36 @@ describe('excludeLowPriorityUnfixed', () => {
     expect(excludedIds).toEqual(['CVE-1', 'OSV-1', 'CVE-2']);
   });
 });
+
+describe('rpmVersionLine', () => {
+  it('is the first two parts of the version, without epoch or release', () => {
+    expect(rpmVersionLine('2:1.33.15-2.module_el8.10.0+4327+ab8e4068')).toBe('1.33');
+    expect(rpmVersionLine('2:1-82.module_el8.10.0+4120+03ad4b47')).toBe('1');
+    expect(rpmVersionLine('4.18.0-553.190.1.el8_10')).toBe('4.18');
+  });
+});
+
+describe('distroFixedMasters', () => {
+  const row = (master: string, fixedVersion: string | null) => ({ fixedVersion, vulnerability: { masterVulnId: master } });
+  it('takes the records whose fix the build has reached', () => {
+    const fixed = distroFixedMasters([row('k', '4.18.0-553.184.2.el8_10'), row('later', '4.18.0-553.200.1.el8_10'), row('none', null)], '4.18.0-553.190.1.el8_10', false);
+    expect([...fixed]).toEqual(['k']);
+  });
+  it('takes a module build\'s fix only from its own upstream line', () => {
+    const v = '0:8.2.30-1.module_el8.10.0+4100+aaaaaaaa';
+    expect([...distroFixedMasters([row('php80', '0:8.0.30-1.module_el8.8.0+3640+bc2a9ef3')], v, true)]).toEqual([]);
+    expect([...distroFixedMasters([row('php82', '0:8.2.13-1.module_el8.10.0+3900+bbbbbbbb')], v, true)]).toEqual(['php82']);
+  });
+  it('does not take a module stream\'s fix for a build outside any module', () => {
+    expect([...distroFixedMasters([row('m', '0:1.0-1.module_el8.10.0+1+aaaaaaaa')], '0:1.5-1.el8', false)]).toEqual([]);
+  });
+});
+
+describe('isBorrowedUnfixedStatement', () => {
+  it('is a Red Hat VEX result with a fix status, nothing else', () => {
+    expect(isBorrowedUnfixedStatement({ sources: ['red-hat-vex'], fixStatus: 'affected' })).toBe(true);
+    expect(isBorrowedUnfixedStatement({ sources: ['red-hat-vex'], fixStatus: null })).toBe(false); // a RHEL 10 fix
+    expect(isBorrowedUnfixedStatement({ sources: ['red-hat'], fixStatus: null })).toBe(false);
+  });
+});
+

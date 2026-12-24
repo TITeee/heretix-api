@@ -289,6 +289,90 @@ describe('GET /api/v1/vulnerabilities/search', () => {
     expect(stream81.body.results[0].externalId).toBe('CVE-2022-31628');
   });
 
+  it('does not apply Red Hat\'s borrowed rows to what AlmaLinux\'s own records call fixed for the build', async () => {
+    // Real shapes from an AlmaLinux 8.10 host (2026-12-24): Red Hat VEX calls each unfixed, and
+    // AlmaLinux's own advisory fixed it at a build the host is past.
+    const unfixedByRedHat = (cve: string, product: string) => importAdvisoryData({
+      externalId: cve, cveId: cve, rawData: {},
+      affectedProducts: [{ vendor: 'red-hat-8', product, patchAvailable: false, fixStatus: 'affected' }],
+    }, 'red-hat-vex');
+    const fixedByAlma = (id: string, cve: string, name: string, fixed: string) => importOSVData({
+      id, modified: '2026-01-01T00:00:00Z', aliases: [], upstream: [cve],
+      affected: [{ package: { ecosystem: 'AlmaLinux:8', name }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed }] }] }],
+    });
+    // AlmaLinux fixed the kernel CVE ahead of Red Hat (an "A" advisory).
+    await unfixedByRedHat('CVE-2026-98276', 'kernel');
+    await fixedByAlma('ALSA-2026:A026', 'CVE-2026-98276', 'kernel', '4.18.0-553.184.2.el8_10');
+    // A module build: AlmaLinux's fix of the same upstream line (1.33).
+    await unfixedByRedHat('CVE-2024-24786', 'buildah');
+    await fixedByAlma('ALSA-2024:4246', 'CVE-2024-24786', 'buildah', '2:1.33.8-1.module_el8.10.0+3862+c5a22a8d');
+    // A module build of another line (php 8.2 against AlmaLinux's 8.0 fix) is not called fixed.
+    await unfixedByRedHat('CVE-2023-0568', 'php');
+    await fixedByAlma('ALSA-2023:5926', 'CVE-2023-0568', 'php', '0:8.0.30-1.module_el8.8.0+3640+bc2a9ef3');
+
+    const ids = async (query: string) => (await search(app, query)).body.results.map((r: { externalId: string }) => r.externalId);
+
+    expect(await ids('package=kernel&version=4.18.0-553.190.1.el8_10&ecosystem=AlmaLinux:8')).toEqual([]);
+    expect(await ids('package=buildah&version=2:1.33.15-2.module_el8.10.0%2B4327%2Bab8e4068&ecosystem=AlmaLinux:8')).toEqual([]);
+    expect(await ids('package=php&version=0:8.2.30-1.module_el8.10.0%2B4100%2Baaaaaaaa&ecosystem=AlmaLinux:8')).toEqual(['CVE-2023-0568']);
+    // Before AlmaLinux's fix, AlmaLinux's record itself matches, Red Hat's too.
+    expect(await ids('package=kernel&version=4.18.0-553.100.1.el8_10&ecosystem=AlmaLinux:8')).toEqual(['CVE-2026-98276']);
+    // RHEL itself is judged by Red Hat's data alone.
+    expect(await ids('package=kernel&version=4.18.0-553.190.1.el8_10&ecosystem=Red%20Hat:8')).toEqual(['CVE-2026-98276']);
+    // Rocky Linux: the same rule, with its own records.
+    await importOSVData({
+      id: 'RLSA-2026:A026', modified: '2026-01-01T00:00:00Z', aliases: [], upstream: ['CVE-2026-98276'],
+      affected: [{ package: { ecosystem: 'Rocky Linux:8', name: 'kernel' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '4.18.0-553.184.2.el8_10' }] }] }],
+    });
+    expect(await ids('package=kernel&version=4.18.0-553.190.1.el8_10&ecosystem=Rocky%20Linux:8')).toEqual([]);
+
+    // The scan asks through the batch search, which shares the lookup.
+    const batch = await app.inject({
+      method: 'POST',
+      url: '/api/v1/vulnerabilities/search/batch',
+      headers: { 'x-api-key': API_KEY },
+      payload: { packages: [
+        { package: 'kernel', version: '4.18.0-553.190.1.el8_10', ecosystem: 'AlmaLinux:8' },
+        { package: 'kernel', version: '4.18.0-553.190.1.el8_10', ecosystem: 'Red Hat:8' },
+      ] },
+    });
+    expect(batch.json().results.map((r: { vulnerabilities: { externalId: string }[] }) => r.vulnerabilities.map((v) => v.externalId)))
+      .toEqual([[], ['CVE-2026-98276']]);
+  });
+
+  it('keeps Red Hat\'s rows when the distribution\'s records still match, or Red Hat has a fix of its own', async () => {
+    // Two AlmaLinux advisories for one CVE: the first fix is reached, the second (a fix of an
+    // incomplete one) is not. The distribution still calls the build affected, so Red Hat's
+    // statement stays beside its record.
+    await importAdvisoryData({
+      externalId: 'CVE-2026-98301', cveId: 'CVE-2026-98301', rawData: {},
+      affectedProducts: [{ vendor: 'red-hat-8', product: 'libfoo', patchAvailable: false, fixStatus: 'affected' }],
+    }, 'red-hat-vex');
+    for (const [id, fixed] of [['ALSA-2026:1001', '1.0-2.el8_10'], ['ALSA-2026:1002', '1.0-4.el8_10']]) {
+      await importOSVData({
+        id, modified: '2026-01-01T00:00:00Z', aliases: [], upstream: ['CVE-2026-98301'],
+        affected: [{ package: { ecosystem: 'AlmaLinux:8', name: 'libfoo' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed }] }] }],
+      });
+    }
+    const libfoo = (await search(app, 'package=libfoo&version=1.0-3.el8_10&ecosystem=AlmaLinux:8')).body.results;
+    expect(libfoo.map((r: { externalId: string }) => r.externalId)).toEqual(['CVE-2026-98301']);
+    expect(libfoo[0].sources).toEqual(expect.arrayContaining(['osv', 'red-hat-vex']));
+
+    // Red Hat fixed it again later (an RHSA newer than AlmaLinux's only advisory): that fix is
+    // one AlmaLinux may not have shipped yet, so it is not set aside.
+    await importAdvisoryData({
+      externalId: 'RHSA-2026:9002', cveId: 'CVE-2026-98302', rawData: {},
+      affectedProducts: [{ vendor: 'red-hat-8', product: 'libbar', versionEnd: '0:2.0-5.el8_10', patchAvailable: true }],
+    }, 'red-hat');
+    await importOSVData({
+      id: 'ALSA-2026:1003', modified: '2026-01-01T00:00:00Z', aliases: [], upstream: ['CVE-2026-98302'],
+      affected: [{ package: { ecosystem: 'AlmaLinux:8', name: 'libbar' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed: '0:2.0-3.el8_10' }] }] }],
+    });
+    const libbar = (await search(app, 'package=libbar&version=0:2.0-4.el8_10&ecosystem=AlmaLinux:8')).body.results;
+    expect(libbar.map((r: { externalId: string }) => r.externalId)).toEqual(['CVE-2026-98302']);
+    expect(libbar[0].fixedVersion).toBe('0:2.0-5.el8_10');
+  });
+
   it('compares PAN rows in hotfix order, and every other vendor as before', async () => {
     // One PAN-OS maintenance-release range as parseCsaf() now writes it
     // (CVE-2025-0126's 10.2 line: 10.2.5 up to, not including, 10.2.9-h13).
