@@ -156,7 +156,7 @@ OSV publishes a separate ecosystem for every distro release, back to Debian 3.0,
 | Alpine | v3.21 to v3.24 | |
 | AlmaLinux / Rocky Linux | 8, 9, 10 | |
 | Red Hat Enterprise Linux | 8, 9, 10 | Imported from Red Hat, not OSV: OVAL plus VEX for 8/9, VEX only for 10 (Red Hat publishes no RHEL 10 OVAL) |
-| Windows Server (beta) | 2016, 2019, 2022, 2025, each with the desktop experience and as Server Core | Imported from MSRC, not OSV, and searched by the full OS build (`10.0.20348.5622`), not by release. Checked against only a few real servers. 2012 / 2012 R2 and older, and Windows 10 / 11, are not covered. See [Microsoft (Windows Server)](#microsoft-windows-server) |
+| Windows Server | 2016, 2019, 2022, 2025, each with the desktop experience and as Server Core | Imported from MSRC, not OSV, and searched by the full OS build (`10.0.20348.5622`), not by release. 2012 / 2012 R2 and older, and Windows 10 / 11, are not covered. See [Microsoft (Windows Server)](#microsoft-windows-server) |
 
 Data for other releases is **not deleted**. It stays searchable on a best-effort basis, without accuracy checks or fixes, and the dashboard folds it away under *Outside support policy*. A daily OSV job for such a release is not stopped by the code; switch it off on the dashboard if you do not need it. Oracle Linux (imported from Oracle's OVAL feed) is best-effort as well. Language ecosystems (npm, PyPI, ...) are not affected.
 
@@ -435,7 +435,7 @@ The [Wordfence Intelligence](https://www.wordfence.com/threat-intel/) vulnerabil
 
 [msrc-fetcher.ts](../src/worker/msrc-fetcher.ts) · **Load** on the dashboard, or `pnpm import:msrc` (history) · daily 18:30 UTC (recent revisions)
 
-> **Beta.** This source is new and has been checked against only a few real servers. The product names, the fields of its results and what it covers may change, and its results should be checked against Windows Update or the Security Update Guide before acting on them. Its known gaps are in [known-issues.md](known-issues.md#windows-server-what-a-build-number-cannot-tell).
+What was checked, against MSRC's documents and on real servers, is in [ACCURACY.md](../ACCURACY.md#boundary-value-sweep-microsoft). The known gaps are in [known-issues.md](known-issues.md#windows-server-what-a-build-number-cannot-tell).
 
 Security updates for Windows Server 2016, 2019, 2022 and 2025, each as installed with the desktop experience and as a Server Core installation, which MSRC treats as separate products, for the .NET Framework on them, for Exchange Server, and for SQL Server. They are read from the CVRF API of the MSRC Security Update Guide (`api.msrc.microsoft.com/cvrf/v3.0`), which publishes one document per month listing every CVE released or revised in it.
 
