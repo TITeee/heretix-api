@@ -89,6 +89,7 @@
     "validate:alpine": "node dist/scripts/validate-alpine.js",
     "validate:fortinet": "node dist/scripts/validate-fortinet.js",
     "validate:pan": "node dist/scripts/validate-pan.js",
+    "validate:msrc": "node dist/scripts/validate-msrc.js",
     "validate:catalog": "node dist/scripts/validate-catalog.js",
     "validate:catalog-kev": "node dist/scripts/validate-catalog-kev.js",
     "validate:catalog-unbounded": "node dist/scripts/validate-catalog-unbounded.js",
