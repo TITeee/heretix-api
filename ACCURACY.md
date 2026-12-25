@@ -152,6 +152,42 @@ pnpm validate:nodejs --vendor=oracle-linux  # sweep mode, vendor=oracle-linux
 
 The table above was measured when the fetchers stored a fix's version without its epoch. Since 2026-09-02 they keep it (every `nodejs` fix carries epoch 1), and `validate-nodejs.ts` still queried without one, which reads as epoch 0 and so as older than every fix: the sweep then measured about 16% precision (RHEL) and 14% (Oracle Linux). That was an artifact of the script, not of search: a real host sends the epoch. The counts are not directly comparable with the table above: the data has changed since, and the boundary points went from 154 to 162.
 
+## Boundary-value sweep (Microsoft)
+
+Windows Server, the .NET Framework on it, Exchange Server and SQL Server, all read from MSRC's monthly CVRF documents ([how they are imported](docs/data-sources.md#microsoft-windows-server)).
+
+```bash
+pnpm validate:msrc                                           # sweep mode: every product
+pnpm validate:msrc "Windows Server 2022" 10.0.20348.5870    # single (product, build) check
+```
+
+Unlike the sweeps above, the ground truth does not reuse the production fetcher, so that a reading error cannot sit on both sides. [validate-msrc.ts](src/scripts/validate-msrc.ts) reads the documents with its own code and compares builds as four numbers, not by the encoding the search uses. The boundary points are every fix build, the build just below it, and every build only hotpatch updates have. A full run takes about 10 minutes at the default rate limit, and a document MSRC revised since the last import shows as a mismatch until the next one.
+
+| Product | Builds tested | TP | Precision | Recall | F1 |
+|---|---:|---:|---:|---:|---:|
+| Windows Server 2016 (with Server Core) | 292 | 1,175,893 | 100.00% | 100.00% | 100.00% |
+| Windows Server 2019 (with Server Core) | 292 | 1,371,445 | 100.00% | 100.00% | 100.00% |
+| Windows Server 2022 (with Server Core) | 330 | 1,531,829 | 100.00% | 100.00% | 100.00% |
+| Windows Server 2025 (with Server Core) | 162 | 589,722 | 100.00% | 100.00% | 100.00% |
+| .NET Framework | 180 | 4,504 | 100.00% | 100.00% | 100.00% |
+| Exchange Server | 290 | 6,487 | 100.00% | 100.00% | 100.00% |
+| SQL Server | 334 | 56,860 | 100.00% | 100.00% | 100.00% |
+
+*Measured 2026-12-25, on documents from March 2021 to December 2026. All 1,880 builds matched.*
+
+What this shows is that the search answers what the documents say, read by the same rules (the lowest regular update per product and update line, the entry revised last, a hotpatch fix only at a hotpatch build). It cannot show that the rules are right, or that MSRC's data is.
+
+### On real hosts
+
+A sweep needs no server, so it cannot tell whether a server's build is read correctly, or whether an updated server comes out clean.
+
+- **Windows Server 2022** (2026-12-25, with that month's updates): the OS build and .NET Framework version heretix-cli reported matched the same values read independently with PowerShell, and the OS had no findings. At the previous month's build, `10.0.20348.5870`, the 691 findings were the same CVEs as MSRC's documents give.
+- **Windows Server 2025** (December 2026): a SQL Server 2025 Express instance was detected with its build. The .NET Framework is read as the highest file version of its runtime because of what this host showed (an update changes only some of the files).
+
+The 2022 host also turned up a wrong entry in MSRC's data that the sweep could not: CVE-2024-29059 is listed as fixed in .NET Framework 4.8 on Windows Server 2022 at `4.8.09214.01`, a file version of 4.8.1, so an updated server kept a finding, and one on the KEV list. The import now uses the 4.8 build the same CVE gives other servers (`4.8.04690.02`), and the sweep expects that.
+
+Not checked on a real host: Windows Server 2016 and 2019, any Server Core installation, and Exchange Server (tested only against an emulated installation).
+
 ## Sampled spot check (Ubuntu / Debian / Alpine)
 
 Unlike the vendor OVAL/HTML sources above, OSV data arrives as already-structured JSON with no scrape/parse step of our own — the imported `OSVAffectedPackage` rows already *are* the ground truth, so these scripts read the DB directly instead of re-fetching anything live. These ecosystems have millions of rows (Ubuntu alone: ~1.9M) — several orders of magnitude past what an exhaustive sweep can cover — so this is a bounded **sample**, not exhaustive: 500 rows with an enumerated `affectedVersions` list (exercises the pre-existing exact-match path) plus 500 rows with only a continuous range and no enumerated list (exercises the dpkg-range fallback described below).
