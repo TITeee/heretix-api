@@ -608,6 +608,8 @@ describe('GET /api/v1/vulnerabilities/search', () => {
         .flatMap(product => [ask(product, `10.0.${build}.7`), ask(product, `10.0.${build}.9999`)])),
       ask('Microsoft .NET Framework 4.8 on Windows Server 2022', '4.8.4800.0'),
       { package: 'windows', version: '1.0.0', ecosystem: 'npm' },
+      { package: 'sql server', version: '1.0.0', ecosystem: 'npm' },
+      ask('MySQL Server', '8.0.1'),
     ];
     expect(await unjudged(judged)).toEqual({});
 
@@ -618,12 +620,25 @@ describe('GET /api/v1/vulnerabilities/search', () => {
       // Windows Server 2025's build under 2022's name is past every 2022 fix.
       ask('Windows Server 2022', '10.0.26100.1'),
       ask('Windows Server 2019', '1809'),
+      // Not the names these are stored under.
+      ask('windows server 2025', '10.0.26100.1'),
+      ask('.NET Framework 4.8', '4.8.4600.0'),
+      ask('SQL Server', '16.0.4000.1'),
+      ask('microsoft sql server', '16.0.4000.1'),
+      ask('Exchange Server 2019', '15.2.1544.25'),
+      ask('Exchange 2019', '15.2.1544.25'),
     ])).toEqual({
       'Windows Server 2012 R2': expect.stringMatching(/no data for this product/),
       'Windows 11': expect.stringMatching(/no data for this product/),
       'Microsoft .NET Framework 4.8 on Windows Server 2012 R2': expect.stringMatching(/no data for this product/),
       'Windows Server 2022': expect.stringMatching(/not one of this Windows Server release/),
       'Windows Server 2019': expect.stringMatching(/not a full build number/),
+      'windows server 2025': expect.stringMatching(/"Windows Server 2022"/),
+      '.NET Framework 4.8': expect.stringMatching(/"Microsoft .NET Framework 4.8 on Windows Server 2022"/),
+      'SQL Server': expect.stringMatching(/"Microsoft SQL Server"/),
+      'microsoft sql server': expect.stringMatching(/"Microsoft SQL Server"/),
+      'Exchange Server 2019': expect.stringMatching(/"Microsoft Exchange Server"/),
+      'Exchange 2019': expect.stringMatching(/"Microsoft Exchange Server"/),
     });
 
     // The single search says the same, and without a version only what has no data at all.
@@ -635,6 +650,9 @@ describe('GET /api/v1/vulnerabilities/search', () => {
     expect(await single('package=Windows%20Server%202022')).toEqual({ noData: [] });
     expect(await single('package=Windows%2011')).toEqual({
       noData: [], unknownBuild: [{ package: 'Windows 11', version: '', reason: expect.stringMatching(/no data for this product/) }],
+    });
+    expect(await single('package=SQL%20Server')).toEqual({
+      noData: [], unknownBuild: [{ package: 'SQL Server', version: '', reason: expect.stringMatching(/"Microsoft SQL Server"/) }],
     });
     // An ecosystem that is not loaded, too.
     expect((await search(app, 'package=lodash&version=4.17.20&ecosystem=npm')).body.coverage).toEqual({ noData: [{ ecosystem: 'npm', packages: 1 }] });

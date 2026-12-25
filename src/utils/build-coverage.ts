@@ -12,7 +12,8 @@ export interface UnknownBuild {
 }
 
 const REASON_NOT_LOADED = 'The Microsoft data is not loaded yet (press Run for it on the heretix-api dashboard), so an empty result says nothing.';
-const REASON_NOT_COVERED = `heretix-api has no data for this product (Windows Server ${Object.keys(WINDOWS_SERVER_BUILDS).sort().join(', ')} and the .NET Framework on them are covered), so an empty result says nothing.`;
+const REASON_NOT_COVERED = `heretix-api has no data for this product (Windows Server ${Object.keys(WINDOWS_SERVER_BUILDS).sort().join(', ')} and the .NET Framework on them are covered, by their exact names: "Windows Server 2022", "Microsoft .NET Framework 4.8 on Windows Server 2022"), so an empty result says nothing.`;
+const REASON_NOT_THE_NAME = `heretix-api has no data for this product (Exchange Server and the SQL Server database engine are covered, by their exact names: "${EXCHANGE_PRODUCT}", "${SQL_SERVER_PRODUCT}"), so an empty result says nothing.`;
 const REASON_NOT_A_BUILD = 'The version is not a full build number (10.0.20348.5761 for Windows Server 2022, 4.8.9366.0 for the .NET Framework), so the result says nothing.';
 const REASON_OTHER_RELEASE = 'This build is not one of this Windows Server release, so the result says nothing: check the product and the build.';
 const REASON_NO_LINE = 'No fix is known for the update line this build belongs to (out of support, or older than the imported advisories), so an empty result says nothing.';
@@ -41,7 +42,10 @@ function startRange(product: string, version: string): [bigint, bigint] | null {
 }
 
 /** Windows itself, of any release, or the .NET Framework on it, as asked about in the vendor advisories. */
-const WINDOWS_PRODUCT = /^(?:(?:Microsoft )?Windows|Microsoft \.NET Framework)\b/i;
+const WINDOWS_PRODUCT = /^(?:Microsoft )?(?:Windows|\.NET Framework)\b/i;
+
+/** Exchange Server or SQL Server under another name than the one stored ("SQL Server 2022", "Exchange 2019"). */
+const SERVER_PRODUCT = /^(?:(?:Microsoft|MS) )?(?:(?:Exchange|SQL) ?Server\b|Exchange(?: 20\d\d)?$)/i;
 
 const WINDOWS_SERVER_BUILD_OF = windowsServerProducts();
 
@@ -81,6 +85,7 @@ async function unknownWindows(product: string, version: string | undefined): Pro
  *  - Windows, and the .NET Framework on it, of a release that is not imported (Windows Server
  *    2012 R2, Windows 11), a version that is no build number ("21H2"), and a build that belongs
  *    to another release than the one named.
+ *  - Exchange Server or SQL Server asked about by another name than the one stored.
  *  - Any of them while the Microsoft source has never been loaded: its first load waits for a
  *    person (JobDefinition.firstLoad).
  *
@@ -94,16 +99,18 @@ export async function unknownBuilds(
   let loaded: boolean | undefined;
   for (const p of packages) {
     const inLines = p.package === EXCHANGE_PRODUCT || p.package === SQL_SERVER_PRODUCT;
-    // Asked about without the "advisory" ecosystem, Windows is searched in NVD and the CVE records too.
-    const isWindows = !!p.ecosystem && isAdvisoryOnlyEcosystem(p.ecosystem) && WINDOWS_PRODUCT.test(p.package);
-    if (!inLines && !isWindows) continue;
+    // Asked about without the "advisory" ecosystem, a name is searched in NVD and the CVE records too.
+    const advisoryOnly = !!p.ecosystem && isAdvisoryOnlyEcosystem(p.ecosystem);
+    const isWindows = advisoryOnly && WINDOWS_PRODUCT.test(p.package);
+    const isMisnamed = advisoryOnly && !inLines && SERVER_PRODUCT.test(p.package);
+    if (!inLines && !isWindows && !isMisnamed) continue;
 
     loaded ??= await hasMicrosoftRow();
     const reason = !loaded
       ? REASON_NOT_LOADED
       : inLines
         ? p.version ? await unknownLine(p.package, p.version) : null
-        : await unknownWindows(p.package, p.version);
+        : isMisnamed ? REASON_NOT_THE_NAME : await unknownWindows(p.package, p.version);
     if (reason) unknown.push({ package: p.package, version: p.version ?? '', reason });
   }
   return unknown;
