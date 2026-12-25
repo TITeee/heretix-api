@@ -93,7 +93,7 @@ Windows Server support is in beta. Its findings come from comparing a server's O
 - **Other Microsoft software on the server.** Other Microsoft products (SharePoint, the SQL Server tools and drivers, and the like) are serviced by their own updates and are not imported; only the OS, the .NET Framework, Exchange Server and the SQL Server database engine are.
 - **Exchange Server outside the cumulative updates on record.** MSRC publishes a fix only for the cumulative updates it still supports (Exchange 2016 and 2019 ended support in October 2025), so a server on an older one has no row to match. The batch search flags it in `coverage.unknownBuild`; the result list alone would read as no vulnerabilities. SQL Server 2012 and 2014 are flagged the same way.
 - **.NET Framework is judged by its highest file version.** Its fix builds are file versions, and an update changes only some of the runtime's files, so a server is compared by the highest version among them. A file replaced by something other than a .NET update (a hand-copied DLL) could make the server look patched.
-- **Releases out of support.** Windows Server 2012 / 2012 R2 and older are not imported at all, so they return nothing rather than every unpatched CVE.
+- **Releases out of support.** Windows Server 2012 / 2012 R2 and older are not imported at all, nor are Windows 10 and 11, so they return no findings. The batch search flags them in `coverage.unknownBuild`; the single search does not.
 
 ### Sophos advisories have no version ranges
 

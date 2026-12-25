@@ -573,6 +573,60 @@ describe('GET /api/v1/vulnerabilities/search', () => {
     }
   });
 
+  it('says which Windows builds it cannot judge, instead of an empty result alone', async () => {
+    const unjudged = async (packages: { package: string; version: string; ecosystem?: string }[]) => {
+      const res = await app.inject({
+        method: 'POST', url: '/api/v1/vulnerabilities/search/batch', headers: { 'x-api-key': API_KEY }, payload: { packages },
+      });
+      expect(res.statusCode).toBe(200);
+      return Object.fromEntries((res.json().coverage.unknownBuild ?? []).map((u: { package: string; reason: string }) => [u.package, u.reason]));
+    };
+    const ask = (product: string, version: string) => ({ package: product, version, ecosystem: 'advisory' });
+    // Builds no other test asks about: search results are cached across tests.
+    const server2022 = ask('Windows Server 2022', '10.0.20348.7777');
+
+    // Nothing of Microsoft's loaded: none of its products can be judged.
+    const before = await unjudged([server2022, ask('Microsoft Exchange Server', '15.2.1544.7')]);
+    expect(before['Windows Server 2022']).toMatch(/not loaded/);
+    expect(before['Microsoft Exchange Server']).toMatch(/not loaded/);
+
+    const releases: [string, number][] = [['2016', 14393], ['2019', 17763], ['2022', 20348], ['2025', 26100]];
+    await importAdvisoryData({
+      externalId: 'CVE-2026-7012', cveId: 'CVE-2026-7012', rawData: {},
+      affectedProducts: [
+        ...releases.flatMap(([release, build]) => [`Windows Server ${release}`, `Windows Server ${release} (Server Core installation)`]
+          .map(product => ({ vendor: 'microsoft', product, versionEnd: `10.0.${build}.6000`, versionFixed: `10.0.${build}.6000`, patchAvailable: true }))),
+        { vendor: 'microsoft', product: 'Microsoft .NET Framework 4.8 on Windows Server 2022', versionEnd: '4.8.4700.0', versionFixed: '4.8.4700.0', patchAvailable: true },
+      ],
+    }, 'advisory-microsoft');
+
+    // One request for all of them: the batch search is rate limited, across the tests of this file.
+    // Judged: every covered release, behind on updates and past every fix alike, and a package
+    // that only shares the word, in another ecosystem.
+    const judged = [
+      ...releases.flatMap(([release, build]) => [`Windows Server ${release}`, `Windows Server ${release} (Server Core installation)`]
+        .flatMap(product => [ask(product, `10.0.${build}.7`), ask(product, `10.0.${build}.9999`)])),
+      ask('Microsoft .NET Framework 4.8 on Windows Server 2022', '4.8.4800.0'),
+      { package: 'windows', version: '1.0.0', ecosystem: 'npm' },
+    ];
+    expect(await unjudged(judged)).toEqual({});
+
+    expect(await unjudged([
+      ask('Windows Server 2012 R2', '6.3.9600.22000'),
+      ask('Windows 11', '10.0.22631.1'),
+      ask('Microsoft .NET Framework 4.8 on Windows Server 2012 R2', '4.8.4700.0'),
+      // Windows Server 2025's build under 2022's name is past every 2022 fix.
+      ask('Windows Server 2022', '10.0.26100.1'),
+      ask('Windows Server 2019', '1809'),
+    ])).toEqual({
+      'Windows Server 2012 R2': expect.stringMatching(/no data for this product/),
+      'Windows 11': expect.stringMatching(/no data for this product/),
+      'Microsoft .NET Framework 4.8 on Windows Server 2012 R2': expect.stringMatching(/no data for this product/),
+      'Windows Server 2022': expect.stringMatching(/not one of this Windows Server release/),
+      'Windows Server 2019': expect.stringMatching(/not a full build number/),
+    });
+  });
+
   it('judges an Exchange build by its cumulative update, and warns when it has none on record', async () => {
     // Shape MsrcFetcher writes: one row per cumulative update, from the update's first build.
     await importAdvisoryData({
@@ -1674,6 +1728,8 @@ describe('POST /api/v1/vulnerabilities/search/batch: coverage', () => {
         { ecosystem: 'Alpine:v3.24', packages: 1 },
         { ecosystem: 'Go', packages: 1 },
       ],
+      // Microsoft's data is not one of OSV's, and is named by product: nothing of it is loaded here.
+      unknownBuild: [{ package: 'Windows Server 2022', version: '10.0.20348.5000', reason: expect.stringMatching(/not loaded/) }],
     });
   });
 

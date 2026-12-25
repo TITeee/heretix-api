@@ -1507,7 +1507,7 @@ export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
 
       // An empty result for an ecosystem OSV has no record of says nothing about its packages.
       const noData = await ecosystemsWithoutData(packages.map(p => p.ecosystem));
-      // Same for a build of a product serviced in lines (Exchange, SQL Server) whose line has no fix on record.
+      // Same for a Microsoft build the imported data cannot judge (an Exchange update out of support, Windows Server 2012 R2).
       const unknownBuild = await unknownBuilds(packages);
       return { results, coverage: { noData, ...(unknownBuild.length > 0 && { unknownBuild }) } };
     } catch (err) {
