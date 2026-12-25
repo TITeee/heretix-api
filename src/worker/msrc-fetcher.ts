@@ -307,10 +307,40 @@ interface ProductFix {
   supersedes?: string;
   /** MSRC's SubType of the update ("Security Update", "Security Hotpatch Update", ...). */
   subType?: string;
+  /** The build MSRC gives, when fixedBuild replaces it (correctDotNet48Builds()). */
+  publishedBuild?: string;
 }
 
 /** One fix per product, and per line of it for a product of several (an Exchange cumulative update). */
 const fixKey = (f: ProductFix) => `${f.product}|${f.versionStart ?? ''}`;
+
+const DOTNET_48_PRODUCT = /^Microsoft \.NET Framework (4\.8(?:\.1)?) on /;
+/** File versions of the .NET Framework 4.8 stay below this third number, those of 4.8.1 start above it (4.8.4813.0, 4.8.9366.0). */
+const DOTNET_481_FIRST_BUILD = 9000;
+
+/**
+ * .NET Framework 4.8 and 4.8.1 number their file versions apart, and MSRC once gave 4.8.1's for
+ * both: CVE-2024-29059 is fixed in 4.8 at 4.8.04690.02 on Windows Server 2016 and 2019, and at
+ * 4.8.09214.01 on 2022, a version 4.8 never reaches, so a server with every update kept the
+ * finding. Such a build is replaced by the one the same CVE gives that .NET release on another
+ * server (they are the same across servers), the highest if they differ. With none to take, it
+ * is kept: a finding that stays is better than one missed.
+ */
+function correctDotNet48Builds(cve: string, fixes: Map<string, ProductFix>): void {
+  const releaseOf = (f: ProductFix) => f.product.match(DOTNET_48_PRODUCT)?.[1];
+  const fits = (f: ProductFix) => (parseMicrosoftVersion(f.fixedBuild)![2] >= DOTNET_481_FIRST_BUILD) === (releaseOf(f) === '4.8.1');
+  const all = [...fixes.values()].filter(releaseOf);
+  const right = all.filter(fits);
+  for (const f of all) {
+    if (fits(f)) continue;
+    const from = right.filter(o => releaseOf(o) === releaseOf(f))
+      .reduce<ProductFix | undefined>((a, b) => (a && microsoftVersionToInt(a.fixedBuild)! >= microsoftVersionToInt(b.fixedBuild)! ? a : b), undefined);
+    logger.warn({ cve, product: f.product, published: f.fixedBuild, used: from?.fixedBuild ?? f.fixedBuild }, 'MSRC gives a .NET Framework release a build of another one');
+    if (!from) continue;
+    f.publishedBuild = f.fixedBuild;
+    f.fixedBuild = from.fixedBuild;
+  }
+}
 
 /**
  * A CVRF date. They are UTC but written without a zone ("2026-10-13T07:00:00"),
@@ -391,6 +421,7 @@ export function buildMsrcAdvisories(doc: CvrfDocument, documentId: string): Norm
       }
     }
     if (fixes.size === 0) continue;
+    correctDotNet48Builds(cve, fixes);
 
     const fixedProducts = new Set([...fixes.values()].map(f => f.product));
     const fixedIds = new Set([...targetsById].filter(([, ts]) => ts.some(t => fixedProducts.has(t.product))).map(([id]) => id));

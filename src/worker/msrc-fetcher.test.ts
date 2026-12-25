@@ -209,6 +209,50 @@ describe('buildMsrcAdvisories: .NET Framework', () => {
     ]), '2026-Dec');
     expect(adv.affectedProducts.map(p => p.versionEnd)).toEqual(['2.0.50727.9190', '4.8.9363.0']);
   });
+
+  describe('a build of the other of 4.8 and 4.8.1', () => {
+    const build = (products: Record<string, string>, remediations: object[]) => buildMsrcAdvisories({
+      ProductTree: { FullProductName: Object.entries(products).map(([ProductID, Value]) => ({ ProductID, Value })) },
+      Vulnerability: [{ CVE: 'CVE-2024-29059', Remediations: remediations }],
+    }, '2024-Mar')[0];
+    const ends = (adv: ReturnType<typeof build>) => Object.fromEntries(adv.affectedProducts.map(p => [p.product.replace('Microsoft .NET Framework ', ''), p.versionEnd]));
+
+    it('is replaced by the one the CVE gives the same release on another server (real CVE-2024-29059)', () => {
+      const adv = build({
+        1: 'Microsoft .NET Framework 4.8 on Windows Server 2016',
+        2: 'Microsoft .NET Framework 3.5 AND 4.8 on Windows Server 2019',
+        3: 'Microsoft .NET Framework 3.5 AND 4.8 on Windows Server 2022',
+        4: 'Microsoft .NET Framework 3.5 AND 4.8.1 on Windows Server 2022',
+      }, [
+        regular('5033910', '4.8.04690.02', ['1']),
+        regular('5034273', '4.8.04690.02', ['2']),
+        regular('5034272', '4.8.09214.01', ['3', '4']),
+      ]);
+      expect(ends(adv)).toEqual({
+        '4.8 on Windows Server 2016': '4.8.04690.02',
+        '4.8 on Windows Server 2019': '4.8.04690.02',
+        '4.8 on Windows Server 2022': '4.8.04690.02',
+        '4.8.1 on Windows Server 2022': '4.8.09214.01',
+      });
+      // What Microsoft published stays on record, and its own update is still the one named.
+      expect(adv.affectedProducts.find(p => p.product.endsWith('4.8 on Windows Server 2022'))?.versionFixed).toBe('4.8.04690.02');
+      expect(adv.solution).toContain('4.8 on Windows Server 2022: KB5034272 (file version 4.8.04690.02)');
+      expect((adv.rawData as { fixes: object[] }).fixes).toContainEqual(expect.objectContaining({ product: 'Microsoft .NET Framework 4.8 on Windows Server 2022', publishedBuild: '4.8.09214.01' }));
+    });
+
+    it('is replaced for 4.8.1 too, which would otherwise read as fixed from the start', () => {
+      const adv = build({
+        1: 'Microsoft .NET Framework 3.5 AND 4.8.1 on Windows Server 2022',
+        2: 'Microsoft .NET Framework 3.5 AND 4.8.1 on Windows Server 2025',
+      }, [regular('1', '4.8.4690.0', ['1']), regular('2', '4.8.9214.0', ['2'])]);
+      expect(ends(adv)).toEqual({ '4.8.1 on Windows Server 2022': '4.8.9214.0', '4.8.1 on Windows Server 2025': '4.8.9214.0' });
+    });
+
+    it('is kept when no other server gives the release a build of its own', () => {
+      const adv = build({ 1: 'Microsoft .NET Framework 4.8 on Windows Server 2022' }, [regular('1', '4.8.09214.01', ['1'])]);
+      expect(ends(adv)).toEqual({ '4.8 on Windows Server 2022': '4.8.09214.01' });
+    });
+  });
 });
 
 describe('buildMsrcAdvisories: Exchange Server', () => {
