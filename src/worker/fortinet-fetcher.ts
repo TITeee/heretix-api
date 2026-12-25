@@ -377,22 +377,65 @@ function decodeHtmlEntities(s: string): string {
  * `<b>FG-IR-23-165 Use of uninitialized resource in SSLVPN websocket</b>`),
  * mirroring PanFetcher's fetchAllAdvisoryIds().
  */
-async function fetchAllAdvisoryEntries(): Promise<AdvisoryListEntry[]> {
+/** Pause between two listing pages. The site rates a request for a page it has not cached (about 0.7 s of work each). */
+const LISTING_PAGE_PAUSE_MS = 1500;
+/** Times a refused page is asked for again before the run gives up. */
+const LISTING_MAX_RETRIES = 4;
+/** The longest a refusal is waited out, whatever the site asks for. */
+const LISTING_MAX_WAIT_MS = 60_000;
+
+/**
+ * How long to wait before asking again after a 429: the site's Retry-After (seconds, or a date),
+ * at least one second and doubling with each try (fortiguard.fortinet.com sends "Retry-After: 1",
+ * and a page asked for again at once is refused again), never more than a minute.
+ */
+export function retryWaitMs(retryAfter: unknown, attempt: number, now: number = Date.now()): number {
+  const backoff = 1000 * 2 ** attempt;
+  let asked = 0;
+  if (typeof retryAfter === 'string' && retryAfter.trim() !== '') {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds)) asked = seconds * 1000;
+    else {
+      const at = Date.parse(retryAfter);
+      if (!Number.isNaN(at)) asked = at - now;
+    }
+  }
+  return Math.min(LISTING_MAX_WAIT_MS, Math.max(backoff, asked));
+}
+
+/** One listing page, asked for again after a 429 (and only a 429) as the site's Retry-After says. */
+async function fetchListingPage(page: number, sleep: (ms: number) => Promise<void>): Promise<string> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const { data } = await axios.get<string>(`${PSIRT_LIST_URL}?page=${page}`, {
+        timeout: 30000,
+        headers: { 'User-Agent': 'heretix-api/1.0' },
+        responseType: 'text',
+      });
+      return data;
+    } catch (err) {
+      if (!axios.isAxiosError(err) || err.response?.status !== 429 || attempt >= LISTING_MAX_RETRIES) throw err;
+      const wait = retryWaitMs(err.response.headers?.['retry-after'], attempt);
+      logger.warn({ page, attempt: attempt + 1, waitMs: wait }, 'Fortinet PSIRT listing rate limited, waiting before asking again');
+      await sleep(wait);
+    }
+  }
+}
+
+export async function fetchAllAdvisoryEntries(
+  sleep: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<AdvisoryListEntry[]> {
   const entries: AdvisoryListEntry[] = [];
 
   for (let page = 1; ; page++) {
-    const { data } = await axios.get<string>(`${PSIRT_LIST_URL}?page=${page}`, {
-      timeout: 30000,
-      headers: { 'User-Agent': 'heretix-api/1.0' },
-      responseType: 'text',
-    });
+    const data = await fetchListingPage(page, sleep);
 
     const pageEntries = parseListingPage(data);
     if (pageEntries.length === 0) break;
 
     entries.push(...pageEntries);
     logger.debug({ page, found: pageEntries.length, total: entries.length }, 'Scraped Fortinet PSIRT listing page');
-    await new Promise(r => setTimeout(r, 500));
+    await sleep(LISTING_PAGE_PAUSE_MS);
   }
 
   return entries;

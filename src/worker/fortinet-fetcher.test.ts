@@ -1,5 +1,6 @@
-import { describe, it, expect } from 'vitest';
-import { extractWorkaround, parseCsaf, parseListingPage } from './fortinet-fetcher.js';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import axios from 'axios';
+import { extractWorkaround, fetchAllAdvisoryEntries, parseCsaf, parseListingPage, retryWaitMs } from './fortinet-fetcher.js';
 
 // Row markup as served by fortiguard.fortinet.com/psirt since 2026-08: the row
 // link lives in a script at the end of the page, not on the row itself.
@@ -189,3 +190,60 @@ describe('parseCsaf with an affected range', () => {
     ]);
   });
 });
+
+describe('retryWaitMs', () => {
+  it('waits what the site asks for, at least a second, doubling with each try', () => {
+    expect(retryWaitMs('1', 0)).toBe(1000);
+    expect(retryWaitMs('1', 1)).toBe(2000);
+    expect(retryWaitMs('1', 3)).toBe(8000);
+    expect(retryWaitMs('30', 0)).toBe(30_000);
+    expect(retryWaitMs(undefined, 2)).toBe(4000);
+  });
+
+  it('reads a Retry-After that is a date, and never waits more than a minute', () => {
+    const now = Date.parse('2026-12-25T00:00:00Z');
+    expect(retryWaitMs('Fri, 25 Dec 2026 00:00:20 GMT', 0, now)).toBe(20_000);
+    expect(retryWaitMs('3600', 0)).toBe(60_000);
+    expect(retryWaitMs('soon', 0)).toBe(1000);
+  });
+});
+
+describe('fetchAllAdvisoryEntries', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const page = (id: string) => `<div class="row"><b>${id} Some flaw in a product</b></div><script>x.addEventListener('click', function(event) {location.href = '/psirt/${id}'});</script>`;
+  const refused = (status: number, retryAfter?: string) => Object.assign(new Error(`Request failed with status code ${status}`), {
+    isAxiosError: true, response: { status, headers: retryAfter ? { 'retry-after': retryAfter } : {} },
+  });
+  const noSleep = () => { const waits: number[] = []; return { waits, sleep: async (ms: number) => { waits.push(ms); } }; };
+
+  it('asks for a page again after a 429 and carries on with the next ones', async () => {
+    vi.spyOn(axios, 'isAxiosError').mockImplementation((e) => !!(e as { isAxiosError?: boolean })?.isAxiosError);
+    const asked: string[] = [];
+    let refusedOnce = false;
+    vi.spyOn(axios, 'get').mockImplementation(async (url: string) => {
+      asked.push(url);
+      if (url.endsWith('page=2') && !refusedOnce) { refusedOnce = true; throw refused(429, '1'); }
+      return { data: url.endsWith('page=1') ? page('FG-IR-26-001') : url.endsWith('page=2') ? page('FG-IR-26-002') : '' };
+    });
+    const { waits, sleep } = noSleep();
+
+    const entries = await fetchAllAdvisoryEntries(sleep);
+
+    expect(entries.map((e) => e.advisoryId)).toEqual(['FG-IR-26-001', 'FG-IR-26-002']);
+    expect(asked.filter((u) => u.endsWith('page=2'))).toHaveLength(2);
+    expect(waits).toContain(1000); // the wait before asking for page 2 again
+  });
+
+  it('gives up after a few refusals in a row, and does not retry any other error', async () => {
+    vi.spyOn(axios, 'isAxiosError').mockImplementation((e) => !!(e as { isAxiosError?: boolean })?.isAxiosError);
+    const always429 = vi.spyOn(axios, 'get').mockRejectedValue(refused(429, '1'));
+    await expect(fetchAllAdvisoryEntries(noSleep().sleep)).rejects.toThrow('429');
+    expect(always429).toHaveBeenCalledTimes(5); // the first ask and four retries
+
+    always429.mockReset().mockRejectedValue(refused(500));
+    await expect(fetchAllAdvisoryEntries(noSleep().sleep)).rejects.toThrow('500');
+    expect(always429).toHaveBeenCalledTimes(1);
+  });
+});
+
