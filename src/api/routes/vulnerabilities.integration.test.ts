@@ -625,6 +625,19 @@ describe('GET /api/v1/vulnerabilities/search', () => {
       'Windows Server 2022': expect.stringMatching(/not one of this Windows Server release/),
       'Windows Server 2019': expect.stringMatching(/not a full build number/),
     });
+
+    // The single search says the same, and without a version only what has no data at all.
+    const single = async (query: string) => (await search(app, `${query}&ecosystem=advisory`)).body.coverage;
+    expect(await single('package=Windows%20Server%202022&version=21H2')).toEqual({
+      noData: [], unknownBuild: [{ package: 'Windows Server 2022', version: '21H2', reason: expect.stringMatching(/not a full build number/) }],
+    });
+    expect(await single('package=Windows%20Server%202022&version=10.0.20348.7')).toEqual({ noData: [] });
+    expect(await single('package=Windows%20Server%202022')).toEqual({ noData: [] });
+    expect(await single('package=Windows%2011')).toEqual({
+      noData: [], unknownBuild: [{ package: 'Windows 11', version: '', reason: expect.stringMatching(/no data for this product/) }],
+    });
+    // An ecosystem that is not loaded, too.
+    expect((await search(app, 'package=lodash&version=4.17.20&ecosystem=npm')).body.coverage).toEqual({ noData: [{ ecosystem: 'npm', packages: 1 }] });
   });
 
   it('judges an Exchange build by its cumulative update, and warns when it has none on record', async () => {

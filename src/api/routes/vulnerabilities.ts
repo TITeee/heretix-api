@@ -1351,6 +1351,15 @@ async function findCpeForCve(cveId: string, product: string): Promise<{ cpe: str
   };
 }
 
+/** What an empty result of a search does not mean: the data asked about is not there to judge by. */
+async function coverageOf(packages: Array<{ package: string; version?: string; ecosystem?: string }>) {
+  // An ecosystem OSV has no record of says nothing about its packages.
+  const noData = await ecosystemsWithoutData(packages.map(p => p.ecosystem));
+  // Same for a Microsoft build the imported data cannot judge (an Exchange update out of support, Windows Server 2012 R2).
+  const unknownBuild = await unknownBuilds(packages);
+  return { noData, ...(unknownBuild.length > 0 && { unknownBuild }) };
+}
+
 export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
   fastify.get('/vulnerabilities/suggest', async (request) => {
     const params = suggestSchema.parse(request.query);
@@ -1386,7 +1395,7 @@ export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
       params.limit, params.offset, params.severity,
       { name: params.sourcePackage, version: params.sourceVersion },
     );
-    return { results };
+    return { results, coverage: await coverageOf([params]) };
   });
 
   // A batch keeps the single JS thread busy for seconds, so batches running side by
@@ -1505,11 +1514,7 @@ export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
         }
       }
 
-      // An empty result for an ecosystem OSV has no record of says nothing about its packages.
-      const noData = await ecosystemsWithoutData(packages.map(p => p.ecosystem));
-      // Same for a Microsoft build the imported data cannot judge (an Exchange update out of support, Windows Server 2012 R2).
-      const unknownBuild = await unknownBuilds(packages);
-      return { results, coverage: { noData, ...(unknownBuild.length > 0 && { unknownBuild }) } };
+      return { results, coverage: await coverageOf(packages) };
     } catch (err) {
       if (!(err instanceof BatchTimeoutError)) throw err;
       request.log.error(
