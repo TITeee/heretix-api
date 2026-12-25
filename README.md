@@ -36,7 +36,7 @@ Steps 1 and 2 happen when the scheduled jobs import data. Step 3 happens on ever
 
 ## Features
 
-- **Vendor advisories**: Fortinet, Palo Alto Networks, Cisco, Sophos, SonicWall, Oracle CPU, Oracle Linux, Red Hat, Broadcom/VMware, Splunk, Apache HTTP Server, Apache Tomcat, nginx, Zabbix, Check Point, Ivanti, NetScaler and Microsoft (Windows Server, beta), and Wordfence for WordPress core, plugins and themes (with an API key of your own)
+- **Vendor advisories**: Fortinet, Palo Alto Networks, Cisco, Sophos, SonicWall, Oracle CPU, Oracle Linux, Red Hat, Broadcom/VMware, Splunk, Apache HTTP Server, Apache Tomcat, nginx, Zabbix, Check Point, Ivanti, NetScaler and Microsoft (Windows Server, .NET Framework, Exchange Server, SQL Server), and Wordfence for WordPress core, plugins and themes (with an API key of your own)
 - **Distro-aware matching**: dpkg and RPM version comparison for Linux distributions, and each distro's own rating (`distroPriority`) and fix status (`fixStatus`, e.g. "will not fix") per result
 
 ## Requirements
@@ -158,9 +158,9 @@ Searches for these releases are covered by accuracy checks and fixes:
 | Alpine | v3.21 to v3.24 |
 | AlmaLinux / Rocky Linux | 8, 9, 10 |
 | Red Hat Enterprise Linux | 8, 9, 10 |
-| Windows Server (beta) | 2016, 2019, 2022, 2025 (desktop and Server Core) |
+| Windows Server | 2016, 2019, 2022, 2025 (desktop and Server Core) |
 
-Windows Server is in beta: it has been checked against only a few real servers, and it is searched by its full OS build, not by release. Windows 10 and 11 are not covered.
+Windows Server is searched by its full OS build, not by release. What was checked, and what was not, is in [ACCURACY.md](ACCURACY.md#boundary-value-sweep-microsoft). Windows 10 and 11 are not covered.
 
 ## Dashboard
 

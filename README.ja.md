@@ -36,7 +36,7 @@ heretix の他のツールを使わず、脆弱性検索 API として単体で�
 
 ## 特長
 
-- **ベンダーアドバイザリ**: Fortinet、Palo Alto Networks、Cisco、Sophos、SonicWall、Oracle CPU、Oracle Linux、Red Hat、Broadcom/VMware、Splunk、Apache HTTP Server、Apache Tomcat、nginx、Zabbix、Check Point、Ivanti、NetScaler、Microsoft（Windows Server、ベータ）、WordPress の本体・プラグイン・テーマ向けの Wordfence（各自の API キーが必要）
+- **ベンダーアドバイザリ**: Fortinet、Palo Alto Networks、Cisco、Sophos、SonicWall、Oracle CPU、Oracle Linux、Red Hat、Broadcom/VMware、Splunk、Apache HTTP Server、Apache Tomcat、nginx、Zabbix、Check Point、Ivanti、NetScaler、Microsoft（Windows Server、.NET Framework、Exchange Server、SQL Server）、WordPress の本体・プラグイン・テーマ向けの Wordfence（各自の API キーが必要）
 - **ディストリビューション対応**: Linux ディストリビューションのパッケージは、dpkg / RPM の規則でバージョンを比較します。結果には、ディストリビューション独自の重要度（`distroPriority`）と、「修正予定なし」などの修正状況（`fixStatus`）も含まれます。
 
 ## 動作要件
@@ -158,9 +158,9 @@ curl -H "x-api-key: $API_KEY" "http://localhost:5000/api/v1/vulnerabilities/CVE-
 | Alpine | v3.21 〜 v3.24 |
 | AlmaLinux / Rocky Linux | 8、9、10 |
 | Red Hat Enterprise Linux | 8、9、10 |
-| Windows Server（ベータ） | 2016、2019、2022、2025（デスクトップ版と Server Core） |
+| Windows Server | 2016、2019、2022、2025（デスクトップ版と Server Core） |
 
-Windows Server はベータ版です。実機数台でしか確認しておらず、検索はリリースではなく OS のビルド番号全体で行います。Windows 10 / 11 は対象外です。
+Windows Server は、リリースではなく OS のビルド番号全体で検索します。確認した範囲と未確認の範囲は [ACCURACY.md](ACCURACY.md#boundary-value-sweep-microsoft) にあります。Windows 10 / 11 は対象外です。
 
 ## ダッシュボード
 
