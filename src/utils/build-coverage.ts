@@ -59,8 +59,10 @@ async function unknownLine(product: string, version: string): Promise<string | n
 }
 
 /** The same for Windows and the .NET Framework. */
-async function unknownWindows(product: string, version: string): Promise<string | null> {
+async function unknownWindows(product: string, version: string | undefined): Promise<string | null> {
   if (!(await hasMicrosoftRow({ product }))) return REASON_NOT_COVERED;
+  // Without a version every vulnerability of the product is asked for.
+  if (!version) return null;
   // A version with no order ("21H2") matches no row.
   const build = parseMicrosoftVersion(version);
   if (!build) return REASON_NOT_A_BUILD;
@@ -81,6 +83,9 @@ async function unknownWindows(product: string, version: string): Promise<string 
  *    to another release than the one named.
  *  - Any of them while the Microsoft source has never been loaded: its first load waits for a
  *    person (JobDefinition.firstLoad).
+ *
+ * A search without a version is told only about a product with no data at all; its entry has an
+ * empty version.
  */
 export async function unknownBuilds(
   packages: Array<{ package: string; version?: string; ecosystem?: string }>,
@@ -88,7 +93,6 @@ export async function unknownBuilds(
   const unknown: UnknownBuild[] = [];
   let loaded: boolean | undefined;
   for (const p of packages) {
-    if (!p.version) continue;
     const inLines = p.package === EXCHANGE_PRODUCT || p.package === SQL_SERVER_PRODUCT;
     // Asked about without the "advisory" ecosystem, Windows is searched in NVD and the CVE records too.
     const isWindows = !!p.ecosystem && isAdvisoryOnlyEcosystem(p.ecosystem) && WINDOWS_PRODUCT.test(p.package);
@@ -97,8 +101,10 @@ export async function unknownBuilds(
     loaded ??= await hasMicrosoftRow();
     const reason = !loaded
       ? REASON_NOT_LOADED
-      : inLines ? await unknownLine(p.package, p.version) : await unknownWindows(p.package, p.version);
-    if (reason) unknown.push({ package: p.package, version: p.version, reason });
+      : inLines
+        ? p.version ? await unknownLine(p.package, p.version) : null
+        : await unknownWindows(p.package, p.version);
+    if (reason) unknown.push({ package: p.package, version: p.version ?? '', reason });
   }
   return unknown;
 }
