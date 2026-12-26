@@ -638,13 +638,32 @@ export function parseSsvc(record: CveRecord): SsvcAssessment | undefined {
 
 // ─── Bundle download ─────────────────────────────────────────
 
-export async function listReleases(perPage = 100): Promise<GitHubRelease[]> {
+async function releasePage(perPage: number, page: number): Promise<GitHubRelease[]> {
   const { data } = await axios.get<GitHubRelease[]>(RELEASES_URL, {
-    params: { per_page: perPage },
+    params: { per_page: perPage, page },
     timeout: 30000,
     headers: { 'User-Agent': 'heretix-api/1.0', Accept: 'application/vnd.github+json' },
   });
   return data;
+}
+
+export async function listReleases(perPage = 100): Promise<GitHubRelease[]> {
+  return releasePage(perPage, 1);
+}
+
+/**
+ * Every release published since `since`. A page holds 100, about four days of them, so a
+ * delta after a longer pause has to read more than one.
+ */
+export async function listReleasesSince(since: Date): Promise<GitHubRelease[]> {
+  const releases: GitHubRelease[] = [];
+  for (let page = 1; ; page++) {
+    const listed = await releasePage(100, page);
+    if (!Array.isArray(listed) || listed.length === 0) return releases;
+    releases.push(...listed);
+    // Not ordered by contract, so the whole page has to be older.
+    if (listed.every((r) => new Date(r.published_at) <= since)) return releases;
+  }
 }
 
 export async function downloadZip(url: string, timeoutMs: number): Promise<AdmZip> {
@@ -794,11 +813,19 @@ export function findFullBundle(releases: GitHubRelease[]): GitHubRelease['assets
   return releases.flatMap(r => r.assets).find(a => /_all_CVEs_at_midnight\.zip(\.zip)?$/.test(a.name));
 }
 
-/** Delta assets published after `since`, oldest first. */
+/**
+ * Delta assets published after `since`, oldest first: the last one of each day. A day's
+ * bundles grow, each holding the ones before it, up to "..._delta_CVEs_at_end_of_day.zip"
+ * (checked against two days of real bundles).
+ */
 export function findDeltaBundles(releases: GitHubRelease[], since: Date): GitHubRelease['assets'][number][] {
-  return releases
+  const lastOfDay = new Map<string, GitHubRelease['assets'][number]>();
+  const newer = releases
     .filter(r => new Date(r.published_at) > since)
-    .sort((a, b) => new Date(a.published_at).getTime() - new Date(b.published_at).getTime())
-    .map(r => r.assets.find(a => /_delta_CVEs_at_.*\.zip$/.test(a.name)))
-    .filter((a): a is GitHubRelease['assets'][number] => a !== undefined);
+    .sort((a, b) => new Date(a.published_at).getTime() - new Date(b.published_at).getTime());
+  for (const release of newer) {
+    const asset = release.assets.find(a => /_delta_CVEs_at_.*\.zip$/.test(a.name));
+    if (asset) lastOfDay.set(asset.name.slice(0, asset.name.indexOf('_delta_CVEs_at_')), asset);
+  }
+  return [...lastOfDay.values()];
 }

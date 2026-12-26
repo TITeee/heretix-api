@@ -12,6 +12,7 @@ import { importOSVEcosystemStreaming } from '../worker/osv-fetcher.js';
 import { bootstrapCna, CNA_BOOTSTRAP_YEARS } from '../worker/cna-importer.js';
 import { MsrcFetcher } from '../worker/msrc-fetcher.js';
 import { runAdvisoryFetcher } from '../worker/advisory-fetcher.js';
+import { readFromOf } from './executor.js';
 import { SHARED_BUCKET_ECOSYSTEMS } from './osv-bucket.js';
 import type { JobResult } from './types.js';
 
@@ -75,11 +76,15 @@ export async function runNvdFullLoad(jobId: string): Promise<JobResult> {
     orderBy: { createdAt: 'desc' },
   });
   const checkpoint = previous?.metadata as { lastStartIndex?: number; totalResults?: number } | null;
+  const readFrom = previous && (readFromOf(previous.metadata) ?? previous.startedAt);
   if (previous && checkpoint?.lastStartIndex && checkpoint.lastStartIndex > 0) {
     await prisma.collectionJob.update({
       where: { id: jobId },
       data: {
-        metadata: { mode: 'full', lastStartIndex: checkpoint.lastStartIndex, totalResults: checkpoint.totalResults ?? 0 },
+        metadata: {
+          mode: 'full', lastStartIndex: checkpoint.lastStartIndex, totalResults: checkpoint.totalResults ?? 0,
+          ...(readFrom && { readFrom: readFrom.toISOString() }),
+        },
         totalInserted: previous.totalInserted,
         totalUpdated: previous.totalUpdated,
         totalFailed: previous.totalFailed,

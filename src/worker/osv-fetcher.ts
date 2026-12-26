@@ -310,13 +310,39 @@ async function getWithRetry<T>(url: string, responseType: 'json' | 'text', attem
 
 const LISTED_DELTA_CHUNK = 16;
 
+/** When the stored copy of each of these records was modified; a record that is not stored is not in the map. */
+async function storedModified(osvIds: string[]): Promise<Map<string, Date | null>> {
+  const stored = new Map<string, Date | null>();
+  for (let i = 0; i < osvIds.length; i += 5000) {
+    const rows = await prisma.oSVVulnerability.findMany({
+      where: { osvId: { in: osvIds.slice(i, i + 5000) } },
+      select: { osvId: true, modifiedAt: true },
+    });
+    for (const row of rows) stored.set(row.osvId, row.modifiedAt);
+  }
+  return stored;
+}
+
+/**
+ * Whether a delta reads a record: it is not stored, or it is newer than the stored copy.
+ *
+ * Judged by the record and not by the time of the last run, which misses what changed while
+ * that run was going on, what failed in it, and what its file did not have yet: OSV rebuilds
+ * an all.zip hours after it modifies a record. `since` also reads what is stored already.
+ */
+function isDue(id: string, modified: Date | null, stored: Map<string, Date | null>, since?: Date): boolean {
+  const have = stored.get(id);
+  if (!have || !modified) return true;
+  return modified > have || (since !== undefined && modified > since);
+}
+
 /**
  * Delta import of a bucket too big to download whole every day (Ubuntu: 792 MB): read its
- * modified_id.csv ("<time>,<id>", newest first), then fetch one record per line newer than
- * `since`. Fails on a missing or frozen bucket exactly as the zip variant does, judging by the
+ * modified_id.csv ("<time>,<id>", newest first), then fetch each record that is due (isDue()).
+ * Fails on a missing or frozen bucket exactly as the zip variant does, judging by the
  * newest line of the list.
  */
-async function importOSVEcosystemDeltaFromList(ecosystem: string, since: Date): Promise<DeltaResult> {
+async function importOSVEcosystemDeltaFromList(ecosystem: string, since?: Date): Promise<DeltaResult> {
   const base = `${OSV_BUCKET_URL}/${ecosystem}`;
   const listUrl = `${base}/modified_id.csv`;
   logger.info({ ecosystem, url: listUrl, since }, 'Fetching OSV modified-ID list for delta import');
@@ -338,7 +364,8 @@ async function importOSVEcosystemDeltaFromList(ecosystem: string, since: Date): 
     if (id && !Number.isNaN(modified.getTime())) entries.push({ modified, id });
   }
   const newestModified = entries.reduce<Date | null>((newest, e) => (!newest || e.modified > newest ? e.modified : newest), null);
-  const changed = entries.filter((e) => e.modified > since);
+  const stored = await storedModified(entries.map((e) => e.id));
+  const changed = entries.filter((e) => isDue(e.id, e.modified, stored, since));
   logger.info({ ecosystem, listed: entries.length, changed: changed.length }, 'Applying delta filter to the modified-ID list');
 
   let inserted = 0;
@@ -387,7 +414,7 @@ async function importOSVEcosystemDeltaFromList(ecosystem: string, since: Date): 
 /**
  * Delta import for a single OSV ecosystem.
  * Downloads the full ecosystem ZIP (same as importOSVEcosystemStreaming) but skips
- * entries whose `modified` timestamp is not newer than `since`. A bucket too big for that
+ * entries that are stored already in the same version (isDue()). A bucket too big for that
  * (see usesModifiedList) is read from its modified-ID list instead.
  *
  * Throws, rather than returning an empty success, when the bucket is missing (404) or is no
@@ -395,7 +422,7 @@ async function importOSVEcosystemDeltaFromList(ecosystem: string, since: Date): 
  * A run that fetches the same frozen file and imports nothing looks exactly like a quiet day,
  * and Debian, Ubuntu and Alpine went months without an update that way.
  */
-export async function importOSVEcosystemDelta(ecosystem: string, since: Date): Promise<DeltaResult> {
+export async function importOSVEcosystemDelta(ecosystem: string, since?: Date): Promise<DeltaResult> {
   if (usesModifiedList(ecosystem)) return importOSVEcosystemDeltaFromList(ecosystem, since);
 
   const url = `${OSV_BUCKET_URL}/${ecosystem}/all.zip`;
@@ -428,6 +455,8 @@ export async function importOSVEcosystemDelta(ecosystem: string, since: Date): P
 
   const zip = new AdmZip(Buffer.from(responseData));
   const zipEntries = zip.getEntries();
+  // A bucket names each file after the record in it.
+  const stored = await storedModified(zipEntries.map((e) => e.entryName.replace(/\.json$/, '')));
 
   let total = 0;
   let skipped = 0;
@@ -444,12 +473,10 @@ export async function importOSVEcosystemDelta(ecosystem: string, since: Date): P
       const content = entry.getData().toString('utf8');
       const vuln = JSON.parse(content) as OSVVulnerability;
 
-      if (vuln.modified) {
-        const modified = new Date(vuln.modified);
-        if (!newestModified || modified > newestModified) newestModified = modified;
-      }
+      const modified = vuln.modified ? new Date(vuln.modified) : null;
+      if (modified && (!newestModified || modified > newestModified)) newestModified = modified;
 
-      if (vuln.modified && new Date(vuln.modified) <= since) {
+      if (!isDue(vuln.id, modified, stored, since)) {
         skipped++;
         continue;
       }

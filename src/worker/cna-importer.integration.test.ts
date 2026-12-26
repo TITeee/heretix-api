@@ -1,7 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import AdmZip from 'adm-zip';
+import axios, { type AxiosRequestConfig } from 'axios';
+import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { prisma } from '../db/client.js';
 import { resetDb } from '../test-utils/db.js';
-import { deltaBundlesOrThrow, importCveRecords } from './cna-importer.js';
+import { deltaBundlesOrThrow, importCnaDelta, importCveRecords } from './cna-importer.js';
 import type { CveRecord } from './cna-fetcher.js';
 
 // Real shape confirmed live for CVE-2024-3400.
@@ -199,5 +201,62 @@ describe('deltaBundlesOrThrow', () => {
   it('fails when newer releases carry no delta bundle (a renamed asset)', () => {
     expect(() => deltaBundlesOrThrow([release('2026-09-11T01:00:00Z', ['2026-09-11_changes_at_0100Z.zip'])], since))
       .toThrow(/1 release\(s\) since 2026-09-11T00:30:00.000Z but no delta bundle/);
+  });
+});
+
+describe('importCnaDelta', () => {
+  const HOUR = 60 * 60 * 1000;
+
+  beforeEach(async () => {
+    await resetDb();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** Hourly releases going back `hours`, 100 a page as GitHub lists them, each holding one record named after its day. */
+  function serveReleases(hours: number) {
+    const now = Date.now();
+    const releases = Array.from({ length: hours }, (_, h) => {
+      const at = new Date(now - h * HOUR);
+      const name = `${at.toISOString().slice(0, 10)}_delta_CVEs_at_${at.toISOString().slice(11, 13)}00Z.zip`;
+      return { tag_name: name, published_at: at.toISOString(), assets: [{ name, browser_download_url: `https://example.test/${name}`, size: 1 }] };
+    });
+    return vi.spyOn(axios, 'get').mockImplementation(async (url: string, config?: AxiosRequestConfig) => {
+      if (url.startsWith('https://api.github.com/')) {
+        const page = (config?.params as { page?: number } | undefined)?.page ?? 1;
+        return { data: releases.slice((page - 1) * 100, page * 100) };
+      }
+      const day = url.slice('https://example.test/'.length).slice(0, 10);
+      const cveId = `CVE-2026-${day.replaceAll('-', '')}`;
+      const zip = new AdmZip();
+      zip.addFile(`deltaCves/${cveId}.json`, Buffer.from(JSON.stringify({
+        cveMetadata: { cveId, state: 'PUBLISHED' },
+        containers: { cna: { providerMetadata: { shortName: 'test' }, affected: [{ vendor: 'v1', product: 'p1', versions: [{ version: '1.0', status: 'affected', lessThan: '2.0' }] }] } },
+      })));
+      return { data: zip.toBuffer() };
+    });
+  }
+
+  // A host that was off for more than four days: the first page of releases does not go back that far.
+  it('reads every day of a pause longer than a page of releases, each day once', async () => {
+    const spy = serveReleases(400);
+    const since = new Date(Date.now() - 10 * 24 * HOUR);
+
+    const result = await importCnaDelta(since);
+
+    const days = new Set(Array.from({ length: 240 }, (_, h) => new Date(Date.now() - h * HOUR).toISOString().slice(0, 10)));
+    expect(result).toMatchObject({ scanned: days.size, inserted: days.size, failed: 0 });
+    for (const day of days) {
+      expect(await prisma.cnaVulnerability.count({ where: { cveId: `CVE-2026-${day.replaceAll('-', '')}` } }), day).toBe(1);
+    }
+    expect(spy.mock.calls.filter((c) => String(c[0]).startsWith('https://api.github.com/')).length).toBeLessThanOrEqual(4);
+  });
+
+  it('asks for a full load after more than 30 days, and downloads nothing', async () => {
+    const spy = serveReleases(10);
+    await expect(importCnaDelta(new Date(Date.now() - 32 * 24 * HOUR))).rejects.toThrow(/more than 30 days ago.*Full reload/);
+    expect(spy).not.toHaveBeenCalled();
   });
 });

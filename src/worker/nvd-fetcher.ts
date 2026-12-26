@@ -398,8 +398,8 @@ export async function importNVDByDateRange(
  * A page that cannot be fetched after retries aborts the run: the job is
  * marked 'failed' (never 'completed') and the error is rethrown. Marking it
  * completed would both hide a partial import behind a success message and move
- * the baseline `import:nvd update` starts from (the latest completed job's
- * completedAt), leaving the unfetched remainder permanently uncovered.
+ * the baseline the next delta starts from (getDeltaCursor(), the latest
+ * completed job), leaving the unfetched remainder permanently uncovered.
  * Resume a failed run with the job id logged at startup.
  */
 export async function fullDownloadNVD(jobId?: string): Promise<{ total: number; succeeded: number; failed: number; inserted: number; updated: number }> {

@@ -3,6 +3,7 @@ import { logger } from '../utils/logger.js';
 import { prisma } from '../db/client.js';
 import axios from 'axios';
 import { OSV_ECOSYSTEMS_URL, osvBucketName, osvImportBlock, resolveOsvEcosystem } from '../jobs/osv-bucket.js';
+import { osvEcosystemWhere } from '../jobs/first-load.js';
 import {
   fetchOSVById,
   queryOSVByPackage,
@@ -109,8 +110,8 @@ async function main() {
     logger.info('  pnpm import:osv sample                     # Import sample vulnerabilities');
     logger.info('  pnpm import:osv package <ecosystem> [name] # Import by package (or entire ecosystem)');
     logger.info('  pnpm import:osv ecosystem <ecosystem>      # Import entire ecosystem (full)');
-    logger.info('  pnpm import:osv update <ecosystem>         # Delta update since last run (e.g. npm, PyPI)');
-    logger.info('  pnpm import:osv update <ecosystem> --since=YYYY-MM-DD   # ...or since that day (backfill)');
+    logger.info('  pnpm import:osv update <ecosystem>         # Records that are new or changed (e.g. npm, PyPI)');
+    logger.info('  pnpm import:osv update <ecosystem> --since=YYYY-MM-DD   # ...and all modified since that day');
     logger.info('  pnpm import:osv id <osv-id>                # Import specific vulnerability');
     logger.info('');
     logger.info('Examples:');
@@ -118,7 +119,7 @@ async function main() {
     logger.info('  pnpm import:osv package npm lodash');
     logger.info('  pnpm import:osv package PyPI requests');
     logger.info('  pnpm import:osv ecosystem npm              # Full import of all npm vulnerabilities');
-    logger.info('  pnpm import:osv update npm                 # Delta update for npm since last run');
+    logger.info('  pnpm import:osv update npm                 # New and changed npm records');
     logger.info('  pnpm import:osv id GHSA-67hx-6x53-jw92');
     process.exit(1);
   }
@@ -208,8 +209,8 @@ async function main() {
         const ecosystem = await checkedBucket(args[1]);
         const sourceKey = `osv-${ecosystem}`;
 
-        // --since=YYYY-MM-DD starts from that day instead of the last completed run, to
-        // backfill what an earlier run missed (a job that read a frozen bucket for months).
+        // --since=YYYY-MM-DD also reads the records modified since that day that are stored
+        // already, for when what is read from them has changed.
         const sinceArg = args.find((a) => a.startsWith('--since='))?.slice('--since='.length);
         const sinceOverride = sinceArg ? new Date(sinceArg) : null;
         if (sinceOverride && Number.isNaN(sinceOverride.getTime())) {
@@ -217,11 +218,11 @@ async function main() {
           process.exit(1);
         }
 
-        const lastJob = await prisma.collectionJob.findFirst({
-          where: { source: sourceKey, status: 'completed' },
-          orderBy: { completedAt: 'desc' },
-        });
-        const since = sinceOverride ?? lastJob?.completedAt ?? new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+        if (!(await prisma.oSVVulnerability.findFirst({ where: osvEcosystemWhere(ecosystem), select: { id: true } }))) {
+          logger.error({ ecosystem }, 'Nothing is stored for this ecosystem yet: load it first with import:osv ecosystem');
+          process.exit(1);
+        }
+        const since = sinceOverride ?? undefined;
 
         logger.info({ ecosystem, since }, 'Starting OSV delta update');
 

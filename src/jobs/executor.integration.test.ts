@@ -170,33 +170,28 @@ describe('getDeltaCursor', () => {
     expect(cursor.getTime()).toBeLessThanOrEqual(after - 60_000 + 1000);
   });
 
-  it('returns the completedAt of the most recent completed job', async () => {
-    const older = new Date(Date.now() - 2 * 60 * 60 * 1000);
-    const newer = new Date(Date.now() - 30 * 60 * 1000);
+  const HOUR = 60 * 60 * 1000;
+  const ago = (hours: number) => new Date(Date.now() - hours * HOUR);
 
-    await prisma.collectionJob.create({
-      data: { source: 'delta-source', status: 'completed', startedAt: older, completedAt: older },
-    });
-    await prisma.collectionJob.create({
-      data: { source: 'delta-source', status: 'completed', startedAt: newer, completedAt: newer },
-    });
-    // A running (incomplete) job must not be picked as the cursor.
-    await prisma.collectionJob.create({
-      data: { source: 'delta-source', status: 'running', startedAt: new Date() },
-    });
+  // What changed while a run was going on is not in it, whatever the run's mode.
+  it('is a day before the last completed run began, not when it ended', async () => {
+    const began = ago(5);
+    await prisma.collectionJob.create({ data: { source: 'delta-source', status: 'completed', startedAt: ago(30), completedAt: ago(29) } });
+    await prisma.collectionJob.create({ data: { source: 'delta-source', status: 'completed', startedAt: began, completedAt: ago(1) } });
+    // Neither a failed run nor one that is going on moves it.
+    await prisma.collectionJob.create({ data: { source: 'delta-source', status: 'failed', startedAt: ago(0.5), completedAt: ago(0.4) } });
+    await prisma.collectionJob.create({ data: { source: 'delta-source', status: 'running', startedAt: new Date() } });
 
-    const cursor = await getDeltaCursor('delta-source', 60_000);
-    expect(cursor.getTime()).toBe(newer.getTime());
+    expect((await getDeltaCursor('delta-source', 60_000)).getTime()).toBe(began.getTime() - 24 * HOUR);
   });
 
-  it('starts from the beginning of a full load, since what changed while it ran is not in it', async () => {
-    const began = new Date(Date.now() - 5 * 60 * 60 * 1000);
-    const ended = new Date(Date.now() - 60 * 60 * 1000);
+  it('goes back to the start of the load that a load carried on from', async () => {
+    const readFrom = ago(50);
     await prisma.collectionJob.create({
-      data: { source: 'full-source', status: 'completed', startedAt: began, completedAt: ended, metadata: { mode: 'full' } },
+      data: { source: 'full-source', status: 'completed', startedAt: ago(5), completedAt: ago(1), metadata: { mode: 'full', readFrom: readFrom.toISOString() } },
     });
 
-    expect((await getDeltaCursor('full-source', 60_000)).getTime()).toBe(began.getTime());
+    expect((await getDeltaCursor('full-source', 60_000)).getTime()).toBe(readFrom.getTime() - 24 * HOUR);
   });
 });
 
