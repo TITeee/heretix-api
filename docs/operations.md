@@ -117,6 +117,8 @@ Every job runs in a process of its own, started by the API process ([src/jobs/ru
 
 At most `JOB_MAX_CONCURRENT` jobs run at once (2), and of those at most `JOB_MAX_HEAVY` (1) of the jobs that hold a large dataset in memory (EPSS, CNA, the Red Hat OVAL and VEX imports, and the full load of an OSV ecosystem). A job waiting for a slot shows as **queued** on the dashboard; a Run while it is queued or running is refused. With the defaults, jobs use at most about one 3GB heap plus a light job beside it; raise the limits only with the memory to match, since two heavy jobs together approach 6GB.
 
+The `pnpm import:*` commands run outside the job runner, with the same heap limit of 3072 MB. `JOB_MAX_OLD_SPACE_MB` does not change theirs: for another limit, run the script itself (`node --max-old-space-size=4096 dist/scripts/import-osv.js ecosystem npm`).
+
 Each job process opens its own connections to PostgreSQL (`JOB_DATABASE_POOL_MAX`, 5), so the most in use is the API's `DATABASE_POOL_MAX` plus `JOB_MAX_CONCURRENT` times that.
 
 On shutdown, waiting jobs are dropped and running ones stopped, each recorded on its row (`Not started: the API was shutting down`, `Interrupted: ...`). A row left `queued` or `running` by a process that was killed outright is marked as failed on the next start. An interrupted job did not record its delta cursor, so its next run picks up the same changes again.
