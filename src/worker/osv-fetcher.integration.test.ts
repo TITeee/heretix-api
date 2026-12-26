@@ -193,14 +193,51 @@ describe('importOSVEcosystemDelta — a bucket that is missing or no longer writ
     vi.restoreAllMocks();
   });
 
-  it('imports the records newer than the cursor from a live bucket', async () => {
-    const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-    vi.spyOn(axios, 'get').mockResolvedValue({ data: zipOf([debianRecord('DEBIAN-CVE-2026-0001', recent), debianRecord('DEBIAN-CVE-2025-0001', '2025-01-01T00:00:00Z')]) });
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 60 * 60 * 1000).toISOString();
+  const serve = (...records: Array<ReturnType<typeof makeOsv>>) => vi.spyOn(axios, 'get').mockResolvedValue({ data: zipOf(records) });
+  const storedModified = async (osvId: string) =>
+    (await prisma.oSVVulnerability.findUnique({ where: { osvId } }))?.modifiedAt?.toISOString();
 
-    const result = await importOSVEcosystemDelta('Debian', new Date(Date.now() - 24 * 60 * 60 * 1000));
+  it('imports the records that are new or newer than the stored copy, and no others', async () => {
+    // More digits than the database keeps, as OSV writes them.
+    const same = hoursAgo(30).replace('Z', '123456Z');
+    await importOSVData(debianRecord('DEBIAN-CVE-2026-0001', same));
+    await importOSVData(debianRecord('DEBIAN-CVE-2026-0002', hoursAgo(30)));
+    const newer = hoursAgo(1);
+    serve(debianRecord('DEBIAN-CVE-2026-0001', same), debianRecord('DEBIAN-CVE-2026-0002', newer), debianRecord('DEBIAN-CVE-2026-0003', newer));
 
-    expect(result).toMatchObject({ total: 2, skipped: 1, inserted: 1, failed: 0 });
-    expect(await prisma.oSVVulnerability.count({ where: { osvId: 'DEBIAN-CVE-2026-0001' } })).toBe(1);
+    expect(await importOSVEcosystemDelta('Debian')).toMatchObject({ total: 3, skipped: 1, inserted: 1, updated: 1, failed: 0 });
+    expect(await storedModified('DEBIAN-CVE-2026-0002')).toBe(newer);
+    expect(await importOSVEcosystemDelta('Debian')).toMatchObject({ skipped: 3, inserted: 0, updated: 0 });
+  });
+
+  // OSV rebuilds the zip hours after it modifies a record: a run in between reads the old
+  // copy, and by the time the new one is in the zip its date is before that run.
+  it('imports a change that the zip of an earlier run did not have yet', async () => {
+    await importOSVData(debianRecord('DEBIAN-CVE-2026-0001', hoursAgo(80)));
+    const changed = hoursAgo(40);
+    await prisma.collectionJob.create({ data: { source: 'osv-Debian', status: 'completed', startedAt: new Date(hoursAgo(10)), completedAt: new Date(hoursAgo(9)) } });
+    serve(debianRecord('DEBIAN-CVE-2026-0001', changed), debianRecord('DEBIAN-CVE-2026-0002', hoursAgo(1)));
+
+    await importOSVEcosystemDelta('Debian');
+    expect(await storedModified('DEBIAN-CVE-2026-0001')).toBe(changed);
+  });
+
+  it('does not put an older copy over the stored one', async () => {
+    const stored = hoursAgo(2);
+    await importOSVData(debianRecord('DEBIAN-CVE-2026-0001', stored));
+    serve(debianRecord('DEBIAN-CVE-2026-0001', hoursAgo(20)));
+
+    await importOSVEcosystemDelta('Debian');
+    expect(await storedModified('DEBIAN-CVE-2026-0001')).toBe(stored);
+  });
+
+  it('also reads what is stored already when given a day to go back to', async () => {
+    const records = [debianRecord('DEBIAN-CVE-2026-0001', hoursAgo(20)), debianRecord('DEBIAN-CVE-2026-0002', hoursAgo(90))];
+    for (const r of records) await importOSVData(r);
+    serve(...records);
+
+    expect(await importOSVEcosystemDelta('Debian', new Date(hoursAgo(48)))).toMatchObject({ updated: 1, skipped: 1 });
   });
 
   it('fails the job on a 404 instead of reporting an empty success', async () => {
@@ -256,31 +293,31 @@ describe('importOSVEcosystemDelta — a bucket read from its modified-ID list (U
     vi.restoreAllMocks();
   });
 
-  it('fetches only the records listed as modified after the cursor, and never the zip', async () => {
+  it('fetches only the listed records that are new or newer than the stored copy, and never the zip', async () => {
     const list = [
       { id: 'USN-9002-1', modified: hoursAgo(1) },
       { id: 'USN-9001-1', modified: hoursAgo(5) },
       { id: 'USN-1000-1', modified: '2025-01-01T00:00:00Z' },
     ];
-    const spy = serveBucket(list, { 'USN-9002-1': usn('USN-9002-1', list[0].modified), 'USN-9001-1': usn('USN-9001-1', list[1].modified), 'USN-1000-1': usn('USN-1000-1', list[2].modified) });
+    await importOSVData(usn('USN-9001-1', hoursAgo(50)));
+    await importOSVData(usn('USN-1000-1', list[2].modified));
+    const spy = serveBucket(list, { 'USN-9002-1': usn('USN-9002-1', list[0].modified), 'USN-9001-1': usn('USN-9001-1', list[1].modified) });
 
-    const result = await importOSVEcosystemDelta('Ubuntu', new Date(Date.now() - 24 * 60 * 60 * 1000));
-
-    expect(result).toMatchObject({ total: 3, skipped: 1, inserted: 2, failed: 0 });
-    expect(await prisma.oSVVulnerability.count({ where: { osvId: { in: ['USN-9002-1', 'USN-9001-1'] } } })).toBe(2);
-    expect(await prisma.oSVVulnerability.count({ where: { osvId: 'USN-1000-1' } })).toBe(0);
+    expect(await importOSVEcosystemDelta('Ubuntu')).toMatchObject({ total: 3, skipped: 1, inserted: 1, updated: 1, failed: 0 });
     const urls = spy.mock.calls.map((c) => String(c[0]));
     expect(urls.some((u) => u.endsWith('all.zip'))).toBe(false);
     expect(urls.filter((u) => u.endsWith('.json'))).toHaveLength(2);
   });
 
-  it('counts a record that cannot be fetched as failed and goes on with the rest', async () => {
+  it('counts a record that cannot be fetched as failed, goes on with the rest, and tries it again in the next run', async () => {
     const list = [{ id: 'USN-9002-1', modified: hoursAgo(1) }, { id: 'USN-9001-1', modified: hoursAgo(2) }];
-    serveBucket(list, { 'USN-9001-1': usn('USN-9001-1', list[1].modified) });
+    const second = usn('USN-9001-1', list[1].modified);
+    serveBucket(list, { 'USN-9001-1': second });
+    expect(await importOSVEcosystemDelta('Ubuntu')).toMatchObject({ inserted: 1, failed: 1 });
 
-    const result = await importOSVEcosystemDelta('Ubuntu', new Date(Date.now() - 24 * 60 * 60 * 1000));
-
-    expect(result).toMatchObject({ inserted: 1, failed: 1 });
+    vi.restoreAllMocks();
+    serveBucket(list, { 'USN-9002-1': usn('USN-9002-1', list[0].modified), 'USN-9001-1': second });
+    expect(await importOSVEcosystemDelta('Ubuntu')).toMatchObject({ skipped: 1, inserted: 1, failed: 0 });
   });
 
   it('fails the job when the newest entry of the list is old, as the per-release Ubuntu buckets were from 2024-10-09', async () => {

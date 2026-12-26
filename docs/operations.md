@@ -82,7 +82,7 @@ Jobs are defined in [src/jobs/registry.ts](../src/jobs/registry.ts) and register
 | `advisory-broadcom` / `-redhat-rhel9` / `-redhat-rhel8` / `-splunk` | Daily 13:00 / 13:15 / 13:30 / 13:45 | | Run is enough |
 | `advisory-apache` / `-zabbix` / `-tomcat` / `-nginx` | Daily 14:00 / 14:15 / 14:30 / 14:45 | | Run is enough |
 | `advisory-redhat-vex` | Daily 15:00 | | Run is enough |
-| `cna` (CVE Records and CISA SSVC) | Every 4 hours (:30 UTC) | | **Load** on the dashboard: the first run downloads a bundle of about 650MB (about 9 minutes, 1.4GB of temporary disk); after that a Run reads only the last 25 hours |
+| `cna` (CVE Records and CISA SSVC) | Every 4 hours (:30 UTC) | | **Load** on the dashboard: the first run downloads a bundle of about 650MB (about 9 minutes, 1.4GB of temporary disk); after that a Run reads what changed since a day before the last run |
 | `advisory-checkpoint` / `-ivanti` / `-citrix` | Daily 16:00 / 16:30 / 16:45 | | Run is enough. `advisory-ivanti` renders about 90 pages in a headless browser and takes 10 to 15 minutes; `advisory-citrix` reads about 20 pages over plain HTTP in under a minute |
 | `advisory-wordfence` | Daily 17:00 | | Run is enough. Needs `WORDFENCE_API_KEY` (free, your own: see [data-sources.md](data-sources.md#wordfence-wordpress)); reads the whole feed, about 180 MB, each run |
 | `advisory-microsoft` | Daily 18:30 | | **Load** on the dashboard: it reads all the MSRC documents since March 2021 (about 68) in about 3 minutes; after that a Run reads only the documents revised in the last 7 days and the latest month |
@@ -95,18 +95,18 @@ An existing install may have more jobs enabled; check the dashboard and switch o
 
 The setting is stored in `JobConfig` and checked when the job fires, so a change takes effect without a restart. A job can be run manually whether or not it is enabled.
 
-Each job run is recorded in `CollectionJob`: status, counts, error message, peak memory (`metadata.peakMemoryMb`), and the cursor for the next delta run.
+Each job run is recorded in `CollectionJob`: status, counts, error message, peak memory (`metadata.peakMemoryMb`), and the start from which the next delta run is counted. NVD and CVE Records read from a day before the last completed run began, so what changed while it ran is not missed and a record that failed is tried again. OSV compares each record with the stored copy instead.
 
 ### When a job fails instead of completing
 
-A run that brought nothing, or only part of what the source has, is recorded as **failed** with the reason, never as a completed run with a small count, which looks like a quiet day. What was there before is kept: a failed run deletes and clears nothing, and the next delta run starts from the last completed one.
+A run that brought nothing, or only part of what the source has, is recorded as **failed** with the reason, never as a completed run with a small count, which looks like a quiet day. What was there before is kept: a failed run deletes and clears nothing, and the next delta run counts from the last completed one.
 
 | Job | Fails when |
 |---|---|
 | Vendor advisories (`advisory-*`) | the fetch returned no advisories, or as many items failed to fetch as were read (the ones read are still imported). Fewer failed items show as a warning count beside the status |
 | `kev` | the catalog is empty, or holds fewer entries than it says it has. The KEV flags are kept |
 | `epss` | the API returns no scores, or an empty page before its stated total |
-| `cna` | GitHub lists no cvelistV5 releases, or releases since the last run carry no delta bundle |
+| `cna` | GitHub lists no cvelistV5 releases, releases since the last run carry no delta bundle, or the last completed run is more than 30 days ago (press **Full reload**) |
 | `osv-*` | the bucket is missing (404) or no longer updated |
 | `debian-tracker`, `ubuntu-tracker` | the tracker yields no entries |
 | `debian-source-packages` | a Sources index cannot be fetched (a component the suite does not publish is skipped), a release has no source packages, or OSV has a Debian release newer than any codename the API knows. The other releases are still refreshed |

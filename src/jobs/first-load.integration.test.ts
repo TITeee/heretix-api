@@ -3,6 +3,7 @@ import axios from 'axios';
 import { prisma } from '../db/client.js';
 import { resetDb } from '../test-utils/db.js';
 import { importNVDData } from '../worker/nvd-fetcher.js';
+import { getDeltaCursor } from './executor.js';
 import { isCnaLoaded, isMsrcLoaded, isNvdLoaded, isOsvLoaded, runNvdFullLoad } from './first-load.js';
 
 async function seedNvdRecord() {
@@ -101,8 +102,9 @@ describe('runNvdFullLoad', () => {
   });
 
   it('carries on from where the last failed download stopped', async () => {
+    const began = new Date(Date.now() - 50 * 60 * 60 * 1000);
     await prisma.collectionJob.create({
-      data: { source: 'nvd', status: 'failed', startedAt: new Date(), metadata: { mode: 'full', lastStartIndex: 6000, totalResults: 8000 }, totalInserted: 5, totalUpdated: 1 },
+      data: { source: 'nvd', status: 'failed', startedAt: began, metadata: { mode: 'full', lastStartIndex: 6000, totalResults: 8000 }, totalInserted: 5, totalUpdated: 1 },
     });
     const row = await prisma.collectionJob.create({ data: { source: 'nvd', status: 'running', startedAt: new Date(), metadata: { mode: 'full' } } });
     const get = vi.spyOn(axios, 'get').mockResolvedValue(page(6000));
@@ -111,6 +113,8 @@ describe('runNvdFullLoad', () => {
 
     expect(get).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ params: expect.objectContaining({ startIndex: 6000 }) }));
     expect(result).toMatchObject({ inserted: 5, updated: 1 });
+    // The records before 6000 were read by the first download: the next delta starts before that one began.
+    expect((await getDeltaCursor('nvd', 60_000)).getTime()).toBe(began.getTime() - 24 * 60 * 60 * 1000);
   });
 
   it('does not resume a download that failed before the last completed load', async () => {

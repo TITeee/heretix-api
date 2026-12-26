@@ -6,8 +6,8 @@
  * The first run bootstraps from the ~600MB full bundle: CNA-affected-products
  * storage is restricted to CNA_BOOTSTRAP_YEARS, but SSVC has no such restriction
  * and is backfilled for every year in the bundle (see bootstrapCna()'s doc
- * comment). Every later run applies only the hourly delta bundles published
- * since the last completed job, which is a few MB a day.
+ * comment). Every later run applies only the delta bundles published since a day
+ * before the last completed job began.
  *
  * Usage:
  *   pnpm import:cna              # delta if already bootstrapped, else bootstrap

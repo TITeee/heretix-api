@@ -764,14 +764,17 @@ describe('release asset selection', () => {
     expect(asset?.name).toBe('2026-09-10_all_CVEs_at_midnight.zip.zip');
   });
 
-  it('returns only deltas published after the cursor, oldest first', () => {
+  it('returns the last delta of each day published after the cursor, oldest first', () => {
     const assets = findDeltaBundles([
       release('2026-09-11T02:00:00Z', ['2026-09-11_delta_CVEs_at_0200Z.zip']),
       release('2026-09-11T01:00:00Z', ['2026-09-11_delta_CVEs_at_0100Z.zip']),
+      // A day's last bundle comes out after midnight, among the first ones of the next day.
+      release('2026-09-11T00:38:00Z', ['2026-09-10_delta_CVEs_at_end_of_day.zip']),
       release('2026-09-10T23:00:00Z', ['2026-09-10_delta_CVEs_at_2300Z.zip']),
-    ], new Date('2026-09-11T00:30:00Z'));
+      release('2026-09-10T00:38:00Z', ['2026-09-09_delta_CVEs_at_end_of_day.zip']),
+    ], new Date('2026-09-10T12:00:00Z'));
     expect(assets.map(a => a.name)).toEqual([
-      '2026-09-11_delta_CVEs_at_0100Z.zip',
+      '2026-09-10_delta_CVEs_at_end_of_day.zip',
       '2026-09-11_delta_CVEs_at_0200Z.zip',
     ]);
   });

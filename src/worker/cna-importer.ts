@@ -18,6 +18,7 @@ import {
   findDeltaBundles,
   findFullBundle,
   listReleases,
+  listReleasesSince,
   parseCnaTexts,
   parseCveRecord,
   parseSsvc,
@@ -315,14 +316,6 @@ export async function bootstrapCna(years: string[]): Promise<CnaImportResult> {
 }
 
 /**
- * Incremental import: every delta bundle published since `since`.
- *
- * Deltas cover one hour each, so every release newer than the cursor is
- * applied. Overlap is harmless -- importCnaRecord() upserts. Years are not
- * filtered here: a delta only contains recently changed records, and an older
- * CVE being revised now is exactly as worth storing.
- */
-/**
  * The delta bundles published since `since`, or an error when the release list says
  * something is wrong. The CVE Program publishes a release every hour, so an empty list,
  * or releases with no delta bundle among them (a renamed asset), would otherwise be a
@@ -340,8 +333,22 @@ export function deltaBundlesOrThrow(releases: GitHubRelease[], since: Date): Ret
   return assets;
 }
 
+/** Past this a delta reads more than it saves, and the full bundle is the way to catch up. */
+const MAX_DELTA_DAYS = 31;
+
+/**
+ * Incremental import: the delta bundles published since `since`.
+ *
+ * Overlap is harmless -- importCnaRecord() upserts. Years are not filtered
+ * here: a delta only contains recently changed records, and an older CVE being
+ * revised now is exactly as worth storing.
+ */
 export async function importCnaDelta(since: Date): Promise<CnaImportResult> {
-  const assets = deltaBundlesOrThrow(await listReleases(100), since);
+  if (Date.now() - since.getTime() > MAX_DELTA_DAYS * 24 * 60 * 60 * 1000) {
+    throw new Error(`CVE Records were last read more than ${MAX_DELTA_DAYS - 1} days ago (${since.toISOString()}), too long for the delta bundles: ` +
+      'press Full reload on the CVE Record row of the dashboard, or run pnpm import:cna --bootstrap');
+  }
+  const assets = deltaBundlesOrThrow(await listReleasesSince(since), since);
   logger.info({ since: since.toISOString(), bundles: assets.length }, 'Importing CNA delta bundles');
 
   const total = emptyResult();

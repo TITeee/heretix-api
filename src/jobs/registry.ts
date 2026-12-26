@@ -46,7 +46,6 @@ import { isCnaLoaded, isMsrcLoaded, isNvdLoaded, isOsvLoaded, osvEcosystemWhere,
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
-const OSV_DELTA_FALLBACK_MS = 30 * DAY_MS;
 
 // Wrap an AdvisoryFetcher run into a JobResult
 async function runAdvisory(source: string, fetcher: AdvisoryFetcher): Promise<JobResult> {
@@ -68,7 +67,7 @@ export const STATIC_JOBS: JobDefinition[] = [
     source: 'nvd',
     label: 'NVD',
     cron: '0 */2 * * *',
-    // The schedule reads the last 2 hours; an empty database needs the whole mirror first.
+    // The schedule reads what changed since a day before the last run; an empty database needs the whole mirror first.
     firstLoad: { isLoaded: isNvdLoaded },
     run: async ({ jobId, mode }) => {
       if (mode === 'full') return runNvdFullLoad(jobId);
@@ -195,8 +194,7 @@ function osvEcosystemJob(bucketEcosystem: string): JobDefinition {
     firstLoad: { isLoaded: () => isOsvLoaded(bucketEcosystem), heavy: true },
     run: async ({ mode }) => {
       if (mode === 'full') return runOsvFullLoad(bucketEcosystem);
-      const since = await getDeltaCursor(source, OSV_DELTA_FALLBACK_MS);
-      const result = await importOSVEcosystemDelta(bucketEcosystem, since);
+      const result = await importOSVEcosystemDelta(bucketEcosystem);
       return { fetched: result.total, inserted: result.inserted, updated: result.updated, failed: result.failed };
     },
   };

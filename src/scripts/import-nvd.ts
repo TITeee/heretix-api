@@ -7,6 +7,7 @@ import {
   importNVDByDateRange,
   fullDownloadNVD,
 } from '../worker/nvd-fetcher.js';
+import { getDeltaCursor } from '../jobs/executor.js';
 import { logger } from '../utils/logger.js';
 import { prisma } from '../db/client.js';
 
@@ -29,13 +30,8 @@ async function main() {
     }
 
     case 'update': {
-      // Incremental update: fetch from the completion date of the last CollectionJob
-      const lastJob = await prisma.collectionJob.findFirst({
-        where: { source: 'nvd', status: 'completed' },
-        orderBy: { completedAt: 'desc' },
-      });
-
-      const startDate = lastJob?.completedAt ?? new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      // Incremental update: what the scheduled job would read
+      const startDate = await getDeltaCursor('nvd', 30 * 24 * 60 * 60 * 1000);
       const endDate = new Date();
 
       console.log(`Fetching NVD updates from ${startDate.toISOString()} to ${endDate.toISOString()}...`);

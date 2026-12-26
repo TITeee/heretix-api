@@ -44,20 +44,31 @@ export async function reconcileOrphanedJobs(): Promise<number> {
 }
 
 /**
- * Resolve the delta cursor for a source: when its last completed CollectionJob
- * began (full load) or ended (delta), or now - fallbackMs if none exists.
- *
- * A full load reads for hours; what changed while it ran is not in it, so the
- * next delta starts from the load's start. A delta run ends where it stopped
- * reading.
+ * How far before the last run's start a delta reads. It gives a record that failed another
+ * try, and covers a source that publishes a change later than the time it puts on it.
+ */
+const DELTA_OVERLAP_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Where a delta of a source starts to read: a day before its last completed run began, or
+ * now - fallbackMs if there is none. The run's end would leave out what changed while it
+ * ran. A load that carried on from a failed one has read some of its records earlier than
+ * its own start: its row says since when (`readFrom`).
  */
 export async function getDeltaCursor(source: string, fallbackMs: number): Promise<Date> {
   const lastJob = await prisma.collectionJob.findFirst({
     where: { source, status: 'completed' },
     orderBy: { completedAt: 'desc' },
   });
-  if (lastJob && jobModeOf(lastJob.metadata) === 'full' && lastJob.startedAt) return lastJob.startedAt;
-  return lastJob?.completedAt ?? new Date(Date.now() - fallbackMs);
+  const began = lastJob && (readFromOf(lastJob.metadata) ?? lastJob.startedAt ?? lastJob.completedAt);
+  return began ? new Date(began.getTime() - DELTA_OVERLAP_MS) : new Date(Date.now() - fallbackMs);
+}
+
+/** When the load a job's row carries on from began, if it does. */
+export function readFromOf(metadata: unknown): Date | null {
+  const value = metadata && typeof metadata === 'object' ? (metadata as { readFrom?: unknown }).readFrom : undefined;
+  const date = typeof value === 'string' ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? date : null;
 }
 
 /** The mode recorded on a job's row; rows without one are deltas. */
