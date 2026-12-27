@@ -85,6 +85,43 @@ describe('GET /api/v1/vulnerabilities/search', () => {
     expect(body.results[0].sources.sort()).toEqual(['fortinet', 'nvd', 'osv']);
   });
 
+  it('returns the KEV date and CISA\'s SSVC answers in every kind of search, null where there are none', async () => {
+    const seed = async (cveId: string, data: object) => {
+      const master = await prisma.vulnerability.create({ data: { cveId, ...data } });
+      const nvd = await prisma.nVDVulnerability.create({ data: { cveId, source: 'nvd', rawData: {}, masterVulnId: master.id } });
+      await prisma.nVDAffectedPackage.create({
+        data: { vulnerabilityId: nvd.id, cpe: 'cpe:2.3:a:vendor:ssvc-pkg:*:*:*:*:*:*:*:*', vendor: 'vendor', packageName: 'ssvc-pkg' },
+      });
+    };
+    await seed('CVE-2026-6101', {
+      isKev: true, kevDateAdded: new Date('2026-06-20'),
+      ssvcExploitation: 'active', ssvcAutomatable: 'yes', ssvcTechnicalImpact: 'total',
+    });
+    await seed('CVE-2026-6102', {});
+
+    const batch = await app.inject({
+      method: 'POST',
+      url: '/api/v1/vulnerabilities/search/batch',
+      headers: { 'x-api-key': API_KEY },
+      payload: { packages: [{ package: 'ssvc-pkg', version: '1.0' }] },
+    });
+    const single = await search(app, 'package=ssvc-pkg&version=1.0');
+    const cpe = await app.inject({
+      method: 'GET',
+      url: '/api/v1/vulnerabilities/search/cpe?cpe=cpe:2.3:a:vendor:ssvc-pkg:1.0:*:*:*:*:*:*:*',
+      headers: { 'x-api-key': API_KEY },
+    });
+    for (const found of [single.body.results, batch.json().results[0].vulnerabilities, cpe.json().results]) {
+      const byId = new Map((found as { externalId: string }[]).map((v) => [v.externalId, v]));
+      expect(byId.get('CVE-2026-6101')).toMatchObject({
+        isKev: true, kevDateAdded: '2026-06-20T00:00:00.000Z', ssvcAutomatable: 'yes', ssvcTechnicalImpact: 'total',
+      });
+      expect(byId.get('CVE-2026-6102')).toMatchObject({
+        isKev: false, kevDateAdded: null, ssvcAutomatable: null, ssvcTechnicalImpact: null,
+      });
+    }
+  });
+
   it('filters by severity, accepting both a single value and repeated values', async () => {
     for (const [id, severity] of [['CVE-2026-6001', 'CRITICAL'], ['CVE-2026-6002', 'HIGH'], ['CVE-2026-6003', 'MEDIUM']] as const) {
       const master = await prisma.vulnerability.create({ data: { cveId: id, severity } });

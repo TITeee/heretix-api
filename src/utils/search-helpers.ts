@@ -22,6 +22,17 @@ export type VulnerabilityResult = {
   isKev: boolean;
   epssScore: number | null;
   epssPercentile: number | null;
+  /** The day CISA added the CVE to its KEV catalog; null when it is not listed. */
+  kevDateAdded: Date | null;
+  /**
+   * CISA's own answers for the CVE (Vulnrichment SSVC), verbatim: whether an
+   * attack can be automated ("yes" / "no") and what it gives the attacker
+   * ("partial" / "total"). null when CISA has not assessed the CVE. With isKev
+   * they are what CISA's BOD 26-04 timelines need from the CVE side; whether the
+   * asset is exposed, and so the timeline itself, is the client's to say.
+   */
+  ssvcAutomatable: string | null;
+  ssvcTechnicalImpact: string | null;
   fixedVersion: string | null;
   /**
    * The distribution's own rating of this CVE for the matched package, when
@@ -226,12 +237,13 @@ export function filterBySeverity(
 // arithmetic problem, not a pathological input.
 //
 // `summary` is what makes it big: measured at 1,062 bytes per result against
-// 374 for every other field combined (74.9% of the payload). Capping just
+// 374 for every other field combined (74.9% of the payload); the KEV date and
+// SSVC fields added since are up to 100 more. Capping just
 // that field keeps the response shape byte-for-byte compatible, which matters
 // because heretix-cli is distributed as a prebuilt binary -- a shape change
 // would break every deployed copy until its users upgrade.
 const RESPONSE_BUDGET_CHARS = 400_000_000; // ~75% of the V8 limit
-const NON_SUMMARY_CHARS_PER_RESULT = 400;  // measured 374, rounded up
+const NON_SUMMARY_CHARS_PER_RESULT = 500;  // 374 + 100, rounded up
 const LONGEST_SUMMARY_CHARS = 4_000;       // longest in the DB is 3,998
 
 /**
@@ -241,8 +253,8 @@ const LONGEST_SUMMARY_CHARS = 4_000;       // longest in the DB is 3,998
  *
  * Derived from the batch size rather than fixed, so an ordinary scan is
  * untouched and only a batch large enough to be at risk pays anything: at
- * 500,000 results (the 1,000 x 500 worst case) this allows 400 chars, while
- * at 50,000 it allows 7,600 -- more than any summary in the database.
+ * 500,000 results (the 1,000 x 500 worst case) this allows 300 chars, while
+ * at 50,000 it allows 7,500 -- more than any summary in the database.
  */
 export function summaryBudgetChars(totalResults: number): number | null {
   if (totalResults <= 0) return null;
@@ -290,7 +302,7 @@ export function truncateSummaries(
 //
 // The total keeps the batch inside what summaryBudgetChars() can still
 // serialize: 500,000 results is the old worst case (1,000 x 500), which fits
-// with summaries shortened to 400 chars. A package is never cut below the old
+// with summaries shortened to 300 chars. A package is never cut below the old
 // 500, since 1,000 packages x 500 is within the total.
 export const BATCH_RESULTS_PER_PACKAGE = 20_000;
 export const BATCH_RESULTS_TOTAL = 500_000;
