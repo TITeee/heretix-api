@@ -5,6 +5,7 @@
  *   fake-crash       the process exits with code 3 without recording anything
  *   fake-oom         the process allocates until its heap limit kills it
  *   fake-slow-<ms>…  the job takes <ms> milliseconds (anything may follow)
+ *   fake-env         the job records the names of its environment variables
  *   anything else    the job succeeds at once
  */
 import { runRecordedJob } from '../jobs/executor.js';
@@ -32,7 +33,10 @@ async function main(): Promise<number> {
       return { fetched: 3, inserted: 1 };
     },
   };
-  const outcome = await runRecordedJob(def, jobId, () => ({ peakMemoryMb: Math.round(process.resourceUsage().maxRSS / 1024) }));
+  const outcome = await runRecordedJob(def, jobId, () => ({
+    peakMemoryMb: Math.round(process.resourceUsage().maxRSS / 1024),
+    ...(source === 'fake-env' ? { envNames: Object.keys(process.env) } : {}),
+  }));
   return outcome === 'completed' ? 0 : 1;
 }
 
