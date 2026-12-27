@@ -23,7 +23,7 @@ Requires Node.js 22, pnpm and PostgreSQL 15 or later.
    cd heretix-api
    pnpm install
    ```
-2. Prepare PostgreSQL 15 or later (`createdb vulndb`). A managed instance such as RDS, Supabase or Neon works too.
+2. Prepare PostgreSQL 15 or later (`createdb vulndb`). A managed instance such as RDS, Supabase or Neon works too (see [TLS to the database](#tls-to-the-database)).
 3. Copy `.env.example` to `.env` and fill it in (see [below](#environment-variables)).
 4. Apply migrations: `pnpm db:migrate`, then `pnpm build && pnpm migrate:all`.
 5. Start the server: `pnpm dev` (auto-reload) or `pnpm build && pnpm start`.
@@ -144,6 +144,22 @@ pnpm db:migrate    # apply Prisma migrations
 pnpm db:studio     # browse the database at http://localhost:5555
 ```
 
+### TLS to the database
+
+The connection is unencrypted unless `DATABASE_URL` asks for TLS. For a database on another host, add one of these to it:
+
+| Option | Encrypted | Certificate checked |
+|---|---|---|
+| `?sslmode=verify-full` | yes | yes, against the public CAs |
+| `?sslmode=verify-full&sslrootcert=/path/to/ca.pem` | yes | yes, against that CA, for a provider with a CA of its own (RDS) |
+| `?sslmode=no-verify` | yes | no: whoever sits in between can read along |
+
+- `sslmode=require` and `prefer` mean the same as `verify-full` here, unlike in `psql`. When the certificate cannot be checked or the server has no TLS, connecting fails. It never falls back to an unencrypted connection.
+- With Docker, `sslrootcert` is a path inside the container, so mount the file there.
+- `pnpm db:migrate`, and the migrations the container runs at startup, connect with Prisma's own rules: they encrypt when the server can, but do not check the certificate.
+
+Characters such as `@`, `/`, `#` and `%` in the user name or password must be percent-encoded: `p@ss` is written `p%40ss`.
+
 ### Memory
 
 PostgreSQL keeps recently read data in `shared_buffers`, 128MB unless configured. That is small next to what one search can read: a batch search for an RHEL 9 host with two kernels installed (523 packages) reads about 1.1GB, mostly the kernel's 10,000 Red Hat rows per package. What `shared_buffers` cannot hold is read again through the operating system's file cache, which is fast while the files are still cached (8 s for that batch) and slow once other programs have pushed them out: the same batch then took 171 s, most of it waiting for the disk.
@@ -175,6 +191,8 @@ heretix-api's database holds public data only, so it is not backed up: after a l
 A database copy (`pg_dump`) is a few GB and saves the hours of loading. If that matters more to you than the disk space, back it up the way heretix-management's `scripts/backup.sh` does, with `-d heretix`; a restored copy then catches up on its next scheduled runs. Pause scans while it does, as above.
 
 ## Troubleshooting
+
+**`unable to verify the first certificate`, `self-signed certificate` or `The server does not support SSL connections`** when connecting to the database: `DATABASE_URL` asks for TLS (`sslmode`). See [TLS to the database](#tls-to-the-database).
 
 **`P1001: Can't reach database server`**: check `DATABASE_URL`, check that PostgreSQL is running, and check firewall / security group rules.
 
