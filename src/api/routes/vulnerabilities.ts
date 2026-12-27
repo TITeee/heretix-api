@@ -122,6 +122,9 @@ const masterSelect = {
   isKev: true,
   epssScore: true,
   epssPercentile: true,
+  kevDateAdded: true,
+  ssvcAutomatable: true,
+  ssvcTechnicalImpact: true,
 } as const;
 
 // Convert master row → VulnerabilityResult
@@ -139,6 +142,9 @@ function masterToResult(
     isKev: boolean;
     epssScore: number | null;
     epssPercentile: number | null;
+    kevDateAdded: Date | null;
+    ssvcAutomatable: string | null;
+    ssvcTechnicalImpact: string | null;
   },
   approximateMatch: boolean,
   hitSource: string,
@@ -163,6 +169,9 @@ function masterToResult(
     isKev: master.isKev,
     epssScore: master.epssScore,
     epssPercentile: master.epssPercentile,
+    kevDateAdded: master.kevDateAdded,
+    ssvcAutomatable: master.ssvcAutomatable,
+    ssvcTechnicalImpact: master.ssvcTechnicalImpact,
     fixedVersion,
     distroPriority: null,
     fixStatus: null,
@@ -346,6 +355,9 @@ async function searchOSV(
       isKev: false,
       epssScore: null,
       epssPercentile: null,
+      kevDateAdded: null,
+      ssvcAutomatable: null,
+      ssvcTechnicalImpact: null,
       fixedVersion,
       distroPriority: r.distroPriority ?? v.distroPriority,
       ...fixFields,
@@ -482,6 +494,9 @@ async function searchNVD(
       isKev: false,
       epssScore: null,
       epssPercentile: null,
+      kevDateAdded: null,
+      ssvcAutomatable: null,
+      ssvcTechnicalImpact: null,
       fixedVersion,
       distroPriority: null,
       fixStatus: null,
@@ -623,6 +638,9 @@ async function searchAdvisory(
       isKev: false,
       epssScore: null,
       epssPercentile: null,
+      kevDateAdded: null,
+      ssvcAutomatable: null,
+      ssvcTechnicalImpact: null,
       fixedVersion,
       distroPriority: adv.distroPriority,
       ...rowFixStatus(r),
@@ -811,6 +829,9 @@ function rpmRowToResult(
     isKev: false,
     epssScore: null,
     epssPercentile: null,
+    kevDateAdded: null,
+    ssvcAutomatable: null,
+    ssvcTechnicalImpact: null,
     fixedVersion,
     distroPriority: adv.distroPriority,
     ...rowFixStatus(r),
@@ -968,6 +989,9 @@ async function searchByCPE(
       isKev: false,
       epssScore: null,
       epssPercentile: null,
+      kevDateAdded: null,
+      ssvcAutomatable: null,
+      ssvcTechnicalImpact: null,
       fixedVersion,
       distroPriority: null,
       fixStatus: null,

@@ -67,6 +67,9 @@ function makeResult(overrides: Partial<VulnerabilityResult>): VulnerabilityResul
     isKev: false,
     epssScore: null,
     epssPercentile: null,
+    kevDateAdded: null,
+    ssvcAutomatable: null,
+    ssvcTechnicalImpact: null,
     fixedVersion: null,
     distroPriority: null,
     fixStatus: null,
@@ -892,7 +895,7 @@ describe('matchesRpmVersionRange with per-stream fixes', () => {
 
 describe('summaryBudgetChars', () => {
   it('leaves ordinary batches alone', () => {
-    // 100 packages x 500 results allows 7,600 chars, well past the longest
+    // 100 packages x 500 results allows 7,500 chars, well past the longest
     // summary in the database (3,998), so nothing is shortened.
     expect(summaryBudgetChars(50_000)).toBeNull();
     expect(summaryBudgetChars(5_000)).toBeNull();
@@ -902,7 +905,7 @@ describe('summaryBudgetChars', () => {
 
   it('shortens only once the batch is big enough to overflow', () => {
     // The crash case: 1,000 packages x 500 results.
-    expect(summaryBudgetChars(500_000)).toBe(400);
+    expect(summaryBudgetChars(500_000)).toBe(300);
   });
 
   it('keeps every reachable batch inside the V8 string limit', () => {
@@ -912,7 +915,7 @@ describe('summaryBudgetChars', () => {
     const V8_MAX = 536_870_888;
     for (const total of [1, 5_000, 50_000, 90_000, 100_000, 250_000, 500_000]) {
       const allowed = summaryBudgetChars(total) ?? 4_000;
-      expect(total * (allowed + 400), `${total} results`).toBeLessThan(V8_MAX);
+      expect(total * (allowed + 500), `${total} results`).toBeLessThan(V8_MAX);
     }
   });
 

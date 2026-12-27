@@ -117,6 +117,9 @@ When `package` is the exact name of a [product catalog](data-sources.md#product-
       "isKev": true,
       "epssScore": 0.97,
       "epssPercentile": 0.998,
+      "kevDateAdded": "2021-12-10T00:00:00.000Z",
+      "ssvcAutomatable": "yes",
+      "ssvcTechnicalImpact": "total",
       "fixedVersion": "4.17.21",
       "distroPriority": null,
       "fixStatus": null,
@@ -135,6 +138,8 @@ When `package` is the exact name of a [product catalog](data-sources.md#product-
 | `approximateMatch` | `true` when the version could not be compared, so the match is by package name and ecosystem only |
 | `isKev` | Listed in the CISA Known Exploited Vulnerabilities catalog |
 | `epssScore`, `epssPercentile` | Probability of exploitation within 30 days (0–1), and its rank among all CVEs |
+| `kevDateAdded` | The day CISA added the CVE to the KEV catalog; `null` when it is not listed |
+| `ssvcAutomatable`, `ssvcTechnicalImpact` | CISA's own assessment of the CVE (Vulnrichment SSVC), verbatim: `yes` / `no` and `partial` / `total`. `null` when CISA has not assessed it |
 | `fixedVersion` | The version that resolves this finding, when the source states one |
 | `distroPriority` | The distribution's own rating (below) |
 | `fixStatus`, `fixStatusDetail` | Whether a fix will come (below) |
@@ -321,7 +326,7 @@ curl -H "x-api-key: $API_KEY" "http://localhost:5000/api/v1/vulnerabilities/GHSA
 curl -H "x-api-key: $API_KEY" "http://localhost:5000/api/v1/vulnerabilities/FG-IR-25-934"
 ```
 
-The detail response also includes CISA Vulnrichment's SSVC assessment when available (`ssvcExploitation`, `ssvcAutomatable`, `ssvcTechnicalImpact`, `ssvcTimestamp`). Search results do not include it.
+The detail response also includes CISA Vulnrichment's SSVC assessment when available (`ssvcExploitation`, `ssvcAutomatable`, `ssvcTechnicalImpact`, `ssvcTimestamp`). Search results carry only `ssvcAutomatable` and `ssvcTechnicalImpact`.
 
 ## Statistics
 
