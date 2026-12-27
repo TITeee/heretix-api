@@ -24,6 +24,7 @@ import { fork, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prisma } from '../db/client.js';
+import { envWithoutApiKeys } from '../utils/child-env.js';
 import { logger } from '../utils/logger.js';
 import { envInt } from '../api/concurrency-gate.js';
 import type { JobDefinition, JobMode } from './types.js';
@@ -151,7 +152,7 @@ export class JobRunner {
 
     const child = fork(this.config.script, [source, jobId], {
       execArgv: [...this.config.execArgv, `--max-old-space-size=${this.config.maxOldSpaceMb}`],
-      env: { ...process.env, DATABASE_POOL_MAX: String(this.config.childPoolMax) },
+      env: { ...envWithoutApiKeys(), DATABASE_POOL_MAX: String(this.config.childPoolMax) },
     });
     entry.child = child;
     logger.info({ job: source, pid: child.pid }, 'Job process started');

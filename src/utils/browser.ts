@@ -1,6 +1,7 @@
 import { chromium as playwrightChromium, type Browser, type Page } from 'playwright';
 import { chromium as extraChromium } from 'playwright-extra';
 import StealthPlugin from 'puppeteer-extra-plugin-stealth';
+import { envWithoutSecrets } from './child-env.js';
 import { logger } from './logger.js';
 
 extraChromium.use(StealthPlugin());
@@ -18,6 +19,7 @@ async function getBrowser(): Promise<Browser> {
       // targets glibc and isn't supported on Alpine (musl). Left unset in
       // local dev, which uses Playwright's normal managed browser download.
       executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
+      env: envWithoutSecrets(),
       // Chromium's own sandbox needs user namespaces or setuid, which a container
       // does not give without extra privileges (SYS_ADMIN, a custom seccomp profile)
       // that would weaken the container more than the sandbox protects. The browser

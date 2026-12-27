@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { envWithoutSecrets } from '../utils/child-env.js';
 import { logger } from '../utils/logger.js';
 import { prisma } from '../db/client.js';
 import { createManyChunked } from '../db/bulk-insert.js';
@@ -12,7 +13,7 @@ const TRACKER_REPO = process.env.UBUNTU_CVE_TRACKER_URL || 'https://git.launchpa
 /** Runs git and resolves with its stdout; `onData` takes the stream instead when given. */
 function git(args: string[], opts: { cwd?: string; onData?: (chunk: Buffer) => void; timeoutMs: number }): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn('git', args, { cwd: opts.cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+    const child = spawn('git', args, { cwd: opts.cwd, stdio: ['ignore', 'pipe', 'pipe'], env: { ...envWithoutSecrets(), GIT_TERMINAL_PROMPT: '0' } });
     const out: Buffer[] = [];
     let stderr = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), opts.timeoutMs);

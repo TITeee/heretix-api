@@ -50,6 +50,23 @@ describe('JobRunner', () => {
     expect((row.metadata as { peakMemoryMb: number }).peakMemoryMb).toBeGreaterThan(0);
   }, 60_000);
 
+  it("gives a job the sources' credentials, but not the keys of this API", async () => {
+    const names = ['API_KEY', 'ADMIN_API_KEY', 'NVD_API_KEY'];
+    const before = names.map((name) => process.env[name]);
+    for (const name of names) process.env[name] = 'test';
+    try {
+      const r = runner();
+      await r.request(job('fake-env'));
+      await r.idle();
+      const { envNames } = (await rowOf('fake-env')).metadata as { envNames: string[] };
+      expect(envNames).toEqual(expect.arrayContaining(['DATABASE_URL', 'NVD_API_KEY', 'DATABASE_POOL_MAX', 'PATH']));
+      expect(envNames).not.toContain('API_KEY');
+      expect(envNames).not.toContain('ADMIN_API_KEY');
+    } finally {
+      names.forEach((name, i) => { if (before[i] === undefined) delete process.env[name]; else process.env[name] = before[i]; });
+    }
+  }, 60_000);
+
   it('records a job that throws as failed, with its error', async () => {
     const r = runner();
     await r.request(job('fake-fail'));
