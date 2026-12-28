@@ -333,7 +333,7 @@ async function searchOSV(
     const v = r.vulnerability;
     // A row with a fix needs no reason for lacking one.
     const fix = !r.fixedVersion && v.cveId
-      ? trackerStatus.get(`${r.ecosystem} ${r.packageName} ${v.cveId}`) ?? null
+      ? trackerStatus.get(`${r.ecosystem}\0${r.packageName}\0${v.cveId}`) ?? null
       : null;
     const fixFields = { fixStatus: fix?.fixStatus ?? null, fixStatusDetail: fix?.fixStatusDetail ?? null };
     const fixedVersion = fixAboveInstalled(r.fixedVersion ?? null, matchVersion, fixOrder);
@@ -389,7 +389,7 @@ async function debianTrackerStatusFor(
   });
   for (const e of entries) {
     const status = debianTrackerStatus(e);
-    if (status) result.set(`${e.ecosystem} ${e.sourcePackage} ${e.vulnId}`, status);
+    if (status) result.set(`${e.ecosystem}\0${e.sourcePackage}\0${e.vulnId}`, status);
   }
   return result;
 }
@@ -417,7 +417,7 @@ async function ubuntuTrackerStatusFor(
   });
   for (const e of entries) {
     const status = ubuntuTrackerStatus(e);
-    if (status) result.set(`${e.ecosystem} ${e.sourcePackage} ${e.vulnId}`, status);
+    if (status) result.set(`${e.ecosystem}\0${e.sourcePackage}\0${e.vulnId}`, status);
   }
   return result;
 }

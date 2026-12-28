@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # The workflows' actions. Those of the release workflow are pinned to a commit, and stay
+  # on it until an update from here is merged.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
