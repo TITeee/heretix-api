@@ -438,6 +438,28 @@ async function searchNVD(
   ecosystem: string | undefined,
 ): Promise<VulnerabilityResult[]> {
   const ecosystemFilter = ecosystem ? { ecosystem: { startsWith: escapeLikePattern(ecosystem) } } : {};
+  // A catalog name stands for exact (vendor, product) pairs; any other name is searched
+  // as the plain product name, widened by PRODUCT_ALIASES.
+  const catalogEntry = findCatalogEntry(packageName);
+  return findNvdMatches(
+    catalogEntry
+      ? { ...ecosystemFilter, AND: [catalogNvdWhere(catalogEntry)] }
+      : { ...ecosystemFilter, packageName: { in: expandProductAliases(packageName) } },
+    version,
+    versionInt,
+  );
+}
+
+/**
+ * The NVD rows of the products `productWhere` names that match a version, one result per
+ * row: a CVE often has several (one per release line, or per version), so callers pass
+ * them through dedup(). Shared by the search by name and the search by CPE.
+ */
+async function findNvdMatches(
+  productWhere: Prisma.NVDAffectedPackageWhereInput,
+  version: string | undefined,
+  versionInt: bigint | null,
+): Promise<VulnerabilityResult[]> {
   const approximate = versionInt === null;
   // Rows with `exactVersion` set carry a real, specific CPE version (e.g. Huawei's
   // "v200r007c00spcb00", a Jenkins plugin build id) that normalizeVersion() can't
@@ -450,13 +472,8 @@ async function searchNVD(
     ? { OR: [{ exactVersion: null, ...versionRangeWhere(versionInt) }, { exactVersion: version }] }
     : {};
 
-  // A catalog name stands for exact (vendor, product) pairs; any other name is searched
-  // as the plain product name, widened by PRODUCT_ALIASES.
-  const catalogEntry = findCatalogEntry(packageName);
   const rows = await prisma.nVDAffectedPackage.findMany({
-    where: catalogEntry
-      ? { ...ecosystemFilter, ...versionFilter, AND: [catalogNvdWhere(catalogEntry)] }
-      : { ...ecosystemFilter, packageName: { in: expandProductAliases(packageName) }, ...versionFilter },
+    where: { ...productWhere, ...versionFilter },
     include: {
       vulnerability: {
         select: {
@@ -934,71 +951,28 @@ async function searchAdvisoryRpm(
   return [...unconditional, ...matchedRanged].map(r => rpmRowToResult(r, approximate, version, order));
 }
 
-/** Search NVD table by CPE */
-async function searchByCPE(
-  vendor: string,
-  product: string,
-  version: string | null,
-  limit: number,
-  offset: number,
-): Promise<VulnerabilityResult[]> {
-  const versionInt = version ? normalizeVersion(version) : null;
-  const approximate = version !== null && versionInt === null;
-  const versionFilter = versionInt !== null ? versionRangeWhere(versionInt) : {};
+/**
+ * Every NVD finding for a CPE's vendor, product and version, one per CVE and newest first.
+ * Cut into pages only after that: cutting the rows in the database counted a CVE once per
+ * row, in no fixed order, so a page could repeat or miss findings. The set is kept for a
+ * moment (see searchResultCache), so the later pages of one search are cheap.
+ */
+async function searchAllByCPE(vendor: string, product: string, version: string | null): Promise<VulnerabilityResult[]> {
+  const cacheKey = `cpe\0${vendor}\0${product}\0${version ?? ''}`;
+  const cached = cachedSearchResults(cacheKey);
+  if (cached) return cached;
 
-  const productNames = expandProductAliases(product);
-  const rows = await prisma.nVDAffectedPackage.findMany({
-    where: { vendor, packageName: { in: productNames }, ...versionFilter },
-    include: {
-      vulnerability: {
-        select: {
-          masterVulnId: true,
-          masterVuln: { select: masterSelect },
-          id: true,
-          cveId: true,
-          severity: true,
-          cvssScore: true,
-          summary: true,
-          publishedAt: true,
-        },
-      },
-    },
-    take: limit,
-    skip: offset,
-  });
-
-  const noVersionSpecified = version === null;
-
-  return rows.map(r => {
-    const v = r.vulnerability;
-    const fixedVersion = r.versionEndExcluding ?? null;
-    if (v.masterVuln) {
-      return masterToResult(v.masterVuln, noVersionSpecified || approximate, 'nvd', fixedVersion, v.cveId);
-    }
-    return {
-      id: v.id,
-      externalId: v.cveId,
-      source: 'nvd',
-      sources: ['nvd'],
-      severity: v.severity,
-      cvssScore: v.cvssScore,
-      cvssVector: null,
-      summary: v.summary,
-      publishedAt: v.publishedAt,
-      approximateMatch: noVersionSpecified || approximate,
-      isKev: false,
-      epssScore: null,
-      epssPercentile: null,
-      kevDateAdded: null,
-      ssvcAutomatable: null,
-      ssvcTechnicalImpact: null,
-      fixedVersion,
-      distroPriority: null,
-      fixStatus: null,
-      fixStatusDetail: null,
-      aliases: buildAliases({ cveId: v.cveId }),
-    };
-  });
+  const matches = await findNvdMatches(
+    { vendor, packageName: { in: expandProductAliases(product) } },
+    version ?? undefined,
+    version ? normalizeVersion(version) : null,
+  );
+  // By id first: newestFirst() keeps the order of equal dates, and the database's is not fixed.
+  const byId = dedup(matches, version ?? undefined, PLAIN_VERSION_ORDER)
+    .sort((a, b) => (a.externalId < b.externalId ? -1 : a.externalId > b.externalId ? 1 : 0));
+  const all = newestFirst(byId);
+  cacheSearchResults(cacheKey, all);
+  return all;
 }
 
 // searchVulnerabilities() computes its full (pre-pagination) result set from
@@ -1027,7 +1001,18 @@ function searchResultCacheKey(packageName: string, version: string | undefined, 
   return `${packageName}\0${version ?? ''}\0${ecosystem ?? ''}\0${source.name ?? ''}\0${source.version ?? ''}`;
 }
 
+function cachedSearchResults(cacheKey: string): VulnerabilityResult[] | null {
+  const cached = searchResultCache.get(cacheKey);
+  return cached && cached.expiresAt > Date.now() ? cached.results : null;
+}
+
 function cacheSearchResults(cacheKey: string, results: VulnerabilityResult[]): void {
+  // An expired entry (or one a concurrent request just stored) is replaced: give back what it counted for.
+  const replaced = searchResultCache.get(cacheKey);
+  if (replaced) {
+    searchResultCache.delete(cacheKey);
+    searchResultCacheItemCount -= replaced.results.length;
+  }
   for (const [key, entry] of searchResultCache) {
     if (searchResultCacheItemCount + results.length <= SEARCH_RESULT_CACHE_MAX_TOTAL_ITEMS) break;
     searchResultCache.delete(key);
@@ -1067,11 +1052,11 @@ async function searchAllVulnerabilities(
     ? canonicalGoToolchainVersion(packageName, queriedVersion)
     : queriedVersion;
   const cacheKey = searchResultCacheKey(packageName, version, ecosystem, source);
-  const cached = searchResultCache.get(cacheKey);
+  const cached = cachedSearchResults(cacheKey);
 
   let all: VulnerabilityResult[];
-  if (cached && cached.expiresAt > Date.now()) {
-    all = cached.results;
+  if (cached) {
+    all = cached;
   } else {
     const normalizedEcosystem = normalizeEcosystem(ecosystem);
     const versionInt = version ? normalizeVersion(version) : null;
@@ -1405,11 +1390,15 @@ export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
     if (!parsed) {
       return reply.status(400).send({ error: 'Invalid CPE string. Expected format: cpe:2.3:a:<vendor>:<product>:<version>:...' });
     }
-    const results = await searchByCPE(
-      parsed.vendor, parsed.product, parsed.version,
-      params.limit, params.offset,
-    );
-    return { cpe: params.cpe, parsed: { vendor: parsed.vendor, product: parsed.product, version: parsed.version }, results };
+    const all = await searchAllByCPE(parsed.vendor, parsed.product, parsed.version);
+    const end = params.offset + params.limit;
+    return {
+      cpe: params.cpe,
+      parsed: { vendor: parsed.vendor, product: parsed.product, version: parsed.version },
+      results: all.slice(params.offset, end),
+      total: all.length,
+      truncated: end < all.length,
+    };
   });
 
   fastify.get('/vulnerabilities/search', async (request) => {
