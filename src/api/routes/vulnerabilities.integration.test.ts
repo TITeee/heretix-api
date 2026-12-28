@@ -1089,6 +1089,82 @@ describe('GET /api/v1/vulnerabilities/search — distroPriority', () => {
   });
 });
 
+describe('GET /api/v1/vulnerabilities/search/cpe', () => {
+  let app: FastifyInstance;
+
+  beforeAll(async () => {
+    app = await createServer();
+  });
+
+  beforeEach(async () => {
+    await resetDb();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  // Each test has a product of its own: the search keeps its results for a moment.
+  async function seed(cveId: string, product: string, rows: object[], publishedAt?: Date) {
+    const master = await prisma.vulnerability.create({ data: { cveId, publishedAt } });
+    const nvd = await prisma.nVDVulnerability.create({ data: { cveId, source: 'nvd', rawData: {}, publishedAt, masterVulnId: master.id } });
+    await prisma.nVDAffectedPackage.createMany({
+      data: rows.map((r) => ({ vulnerabilityId: nvd.id, vendor: 'acme', packageName: product, ...r })),
+    });
+  }
+
+  async function searchCpe(product: string, version: string, query = '') {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1/vulnerabilities/search/cpe?cpe=cpe:2.3:o:acme:${product}:${version}:*:*:*:*:*:*:*${query}`,
+      headers: { 'x-api-key': API_KEY },
+    });
+    expect(res.statusCode).toBe(200);
+    return res.json() as { results: { externalId: string; fixedVersion: string | null }[]; total: number; truncated: boolean };
+  }
+
+  it('pages through every CVE once, newest first, and says when there are more', async () => {
+    const ids = Array.from({ length: 120 }, (_, i) => `CVE-2026-${7000 + i}`);
+    for (const [i, id] of ids.entries()) {
+      // Two rows each, and pairs of equal dates: neither may repeat a CVE or leave one out.
+      await seed(id, 'paged-os', [{}, {}], new Date(Date.UTC(2026, 0, 1 + Math.floor(i / 2))));
+    }
+
+    const first = await searchCpe('paged-os', '1.0');
+    expect(first).toMatchObject({ total: 120, truncated: true });
+    expect(first.results).toHaveLength(50);
+    expect(first.results[0].externalId).toBe('CVE-2026-7118');
+
+    const pages = [
+      await searchCpe('paged-os', '1.0', '&limit=100'),
+      await searchCpe('paged-os', '1.0', '&limit=100&offset=100'),
+    ];
+    expect(pages.map((p) => p.truncated)).toEqual([true, false]);
+    const found = pages.flatMap((p) => p.results.map((r) => r.externalId));
+    expect(found).toHaveLength(120);
+    expect([...found].sort()).toEqual(ids);
+
+    // A page that ends exactly at the last result has nothing after it.
+    expect(await searchCpe('paged-os', '1.0', '&limit=60&offset=60')).toMatchObject({ total: 120, truncated: false });
+  });
+
+  it('matches a version it cannot order only when it is the one asked for', async () => {
+    await seed('CVE-2026-7201', 'exact-os', [{ exactVersion: 'v200r007c00spcb00' }]);
+    await seed('CVE-2026-7202', 'exact-os', [{ introducedInt: normalizeVersion('1.0'), fixedInt: normalizeVersion('3.0'), versionEndExcluding: '3.0' }]);
+
+    expect((await searchCpe('exact-os', '2.0')).results.map((r) => r.externalId)).toEqual(['CVE-2026-7202']);
+    expect((await searchCpe('exact-os', '4.0')).results).toEqual([]);
+  });
+
+  it('names the fix that is above the installed version', async () => {
+    await seed('CVE-2026-7301', 'fixed-os', [
+      { versionEndExcluding: '2.5', fixedInt: null },
+      { introducedInt: normalizeVersion('3.0'), fixedInt: normalizeVersion('3.4'), versionEndExcluding: '3.4' },
+    ]);
+    expect((await searchCpe('fixed-os', '3.1')).results).toMatchObject([{ externalId: 'CVE-2026-7301', fixedVersion: '3.4' }]);
+  });
+});
+
 describe('GET /api/v1/vulnerabilities/:id/cpe', () => {
   let app: FastifyInstance;
 

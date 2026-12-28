@@ -221,7 +221,7 @@ A package returns up to 20,000 matches, and a batch up to 500,000 in all: when t
 
 ## CPE search
 
-Search NVD with a CPE 2.3 string. When the version component is `*` or omitted, results have `approximateMatch: true`.
+Search NVD with a CPE 2.3 string. When the version component is `*` or omitted, results have `approximateMatch: true`. Each CVE is returned once, newest published first.
 
 ```
 GET /api/v1/vulnerabilities/search/cpe
@@ -231,6 +231,14 @@ GET /api/v1/vulnerabilities/search/cpe
 curl -H "x-api-key: $API_KEY" \
   "http://localhost:5000/api/v1/vulnerabilities/search/cpe?cpe=cpe:2.3:a:vercel:next.js:15.1.0:*:*:*:*:*:*:*"
 ```
+
+| Parameter | Default | Description |
+|---|---|---|
+| `cpe` | (required) | CPE 2.3 string with a vendor and a product |
+| `limit` | `50` | Results per page, at most 100 |
+| `offset` | `0` | Results to skip |
+
+The response has `cpe`, `parsed` (`vendor`, `product`, `version`), `results` (each as in the single search), `total` (how many CVEs matched) and `truncated` (`true` when there are more after this page). One page is often not everything: raise `offset` by `limit` until `truncated` is `false`.
 
 ## CPE lookup by CVE and product
 
