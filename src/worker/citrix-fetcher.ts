@@ -24,11 +24,12 @@ const CVE_ID = /CVE-\d{4}-\d{4,}/g;
 function decodeEntities(s: string): string {
   return s
     .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;|&rsquo;|&lsquo;/g, "'");
+    .replace(/&#39;|&rsquo;|&lsquo;/g, "'")
+    // Last: decoded first, "&amp;lt;" (the text "&lt;") would be decoded twice, into "<".
+    .replace(/&amp;/g, '&');
 }
 
 /** Article HTML to lines of text; a table cell ends with " | " so rows stay readable. */

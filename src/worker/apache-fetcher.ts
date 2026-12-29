@@ -9,10 +9,11 @@ const PAGE_URL = 'https://httpd.apache.org/security/vulnerabilities_24.html';
 function decodeEntities(s: string): string {
   return s
     .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
+    // Last: decoded first, "&amp;lt;" (the text "&lt;") would be decoded twice, into "<".
+    .replace(/&amp;/g, '&')
     .trim();
 }
 

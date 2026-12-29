@@ -32,6 +32,10 @@ describe('htmlToLines', () => {
   it('breaks lines at block ends, folds non-breaking spaces and decodes entities', () => {
     expect(htmlToLines('<p>NetScaler&nbsp;ADC 14.1</p><p>a &amp; b</p>')).toEqual(['NetScaler ADC 14.1', 'a & b']);
   });
+
+  it('decodes an entity once: text that shows one stays text', () => {
+    expect(htmlToLines('<p>set &amp;lt;name&amp;gt; &lt;x&gt; &amp;amp; &amp;#39;</p>')).toEqual(["set &lt;name&gt; <x> &amp; &#39;"]);
+  });
 });
 
 describe('productNames', () => {

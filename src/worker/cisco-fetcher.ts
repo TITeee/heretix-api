@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { secretRequest } from '../utils/secret-request.js';
 import type { AdvisoryFetcher, NormalizedAdvisory } from './advisory-fetcher.js';
 import { logger } from '../utils/logger.js';
 
@@ -72,7 +73,10 @@ async function fetchAccessToken(clientId: string, clientSecret: string): Promise
     client_secret: clientSecret,
   });
 
-  const { data } = await axios.post<{ access_token: string }>(TOKEN_URL, params.toString(), {
+  const data = await secretRequest<{ access_token: string }>({
+    method: 'post',
+    url: TOKEN_URL,
+    data: params.toString(),
     timeout: 15000,
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
   });
@@ -267,7 +271,8 @@ export class CiscoFetcher implements AdvisoryFetcher {
       ? `${OPENVULN_URL}/advisories/latest/${this.latestCount}`
       : `${OPENVULN_URL}/advisories/all`;
 
-    const { data } = await axios.get<CiscoAdvisoryResponse>(endpoint, {
+    const data = await secretRequest<CiscoAdvisoryResponse>({
+      url: endpoint,
       timeout: 60000,
       headers: authHeaders,
     });

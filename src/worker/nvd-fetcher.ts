@@ -1,4 +1,4 @@
-import axios from 'axios';
+import { SecretRequestError, secretRequest } from '../utils/secret-request.js';
 import { logger } from '../utils/logger.js';
 import { prisma } from '../db/client.js';
 import { createManyChunked } from '../db/bulk-insert.js';
@@ -230,23 +230,22 @@ function buildHeaders(): Record<string, string> {
  * Fetch one page of data from the NVD API
  */
 async function fetchNVDPage(params: Record<string, string | number>): Promise<NVDApiResponse> {
-  const response = await axios.get<NVDApiResponse>(NVD_API_BASE, {
+  return secretRequest<NVDApiResponse>({
+    url: NVD_API_BASE,
     params: { resultsPerPage: 2000, ...params },
     headers: buildHeaders(),
     timeout: 60000,
   });
-  return response.data;
 }
 
 /**
  * Determine whether an error is a transient network error
  */
 function isTransientError(err: unknown): boolean {
-  if (axios.isAxiosError(err)) {
+  if (err instanceof SecretRequestError) {
     const code = err.code ?? '';
     if (['ECONNRESET', 'ETIMEDOUT', 'ECONNABORTED', 'ERR_NETWORK'].includes(code)) return true;
-    const status = err.response?.status ?? 0;
-    if (status >= 500) return true;
+    if ((err.status ?? 0) >= 500) return true;
   }
   return false;
 }

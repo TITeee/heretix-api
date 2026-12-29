@@ -26,7 +26,7 @@ describe('fullDownloadNVD — failure handling', () => {
   });
 
   it('marks the job failed and rethrows when a page cannot be fetched, instead of reporting completion', async () => {
-    vi.spyOn(axios, 'get').mockRejectedValue(FETCH_ERROR);
+    vi.spyOn(axios, 'request').mockRejectedValue(FETCH_ERROR);
 
     await expect(fullDownloadNVD()).rejects.toThrow(/aborted at startIndex 0/);
 
@@ -39,7 +39,7 @@ describe('fullDownloadNVD — failure handling', () => {
   });
 
   it('does not let a failed run become the baseline for the incremental update', async () => {
-    vi.spyOn(axios, 'get').mockRejectedValue(FETCH_ERROR);
+    vi.spyOn(axios, 'request').mockRejectedValue(FETCH_ERROR);
     await expect(fullDownloadNVD()).rejects.toThrow();
 
     // import:nvd update starts from the latest *completed* job.
@@ -61,11 +61,11 @@ describe('fullDownloadNVD — failure handling', () => {
         metadata: { lastStartIndex: 4000, totalResults: 4000 },
       },
     });
-    const get = vi.spyOn(axios, 'get').mockResolvedValue(emptyPage(4000));
+    const request = vi.spyOn(axios, 'request').mockResolvedValue(emptyPage(4000));
 
     const result = await fullDownloadNVD(failedJob.id);
 
-    expect(get).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ params: expect.objectContaining({ startIndex: 4000 }) }));
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ startIndex: 4000 }) }));
     expect(result).toEqual({ total: 6, succeeded: 5, failed: 1, inserted: 3, updated: 2 });
 
     const job = await prisma.collectionJob.findUnique({ where: { id: failedJob.id } });
@@ -79,7 +79,7 @@ describe('fullDownloadNVD — failure handling', () => {
     const failedJob = await prisma.collectionJob.create({
       data: { source: 'nvd', status: 'failed', startedAt: new Date(), metadata: { lastStartIndex: 4000, totalResults: 396949 } },
     });
-    vi.spyOn(axios, 'get').mockRejectedValue(FETCH_ERROR);
+    vi.spyOn(axios, 'request').mockRejectedValue(FETCH_ERROR);
 
     await expect(fullDownloadNVD(failedJob.id)).rejects.toThrow(/aborted at startIndex 4000/);
 
@@ -90,7 +90,7 @@ describe('fullDownloadNVD — failure handling', () => {
 
   it('keeps what the row already holds (its mode) when it saves progress', async () => {
     const job = await prisma.collectionJob.create({ data: { source: 'nvd', status: 'running', startedAt: new Date(), metadata: { mode: 'full' } } });
-    vi.spyOn(axios, 'get').mockResolvedValue({ data: { resultsPerPage: 2000, startIndex: 0, totalResults: 1, format: 'NVD_CVE', version: '2.0', timestamp: '', vulnerabilities: [{ cve: { id: 'CVE-2026-0001', published: '2026-01-01T00:00:00.000', lastModified: '2026-01-02T00:00:00.000', descriptions: [{ lang: 'en', value: 'x' }], configurations: [] } }] } });
+    vi.spyOn(axios, 'request').mockResolvedValue({ data: { resultsPerPage: 2000, startIndex: 0, totalResults: 1, format: 'NVD_CVE', version: '2.0', timestamp: '', vulnerabilities: [{ cve: { id: 'CVE-2026-0001', published: '2026-01-01T00:00:00.000', lastModified: '2026-01-02T00:00:00.000', descriptions: [{ lang: 'en', value: 'x' }], configurations: [] } }] } });
 
     await fullDownloadNVD(job.id);
 
@@ -99,10 +99,10 @@ describe('fullDownloadNVD — failure handling', () => {
   });
 
   it('rejects an unknown resume job id instead of silently restarting from zero', async () => {
-    const get = vi.spyOn(axios, 'get');
+    const request = vi.spyOn(axios, 'request');
 
     await expect(fullDownloadNVD('does-not-exist')).rejects.toThrow(/job not found/);
-    expect(get).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
   });
 });
 
