@@ -72,10 +72,12 @@ pnpm validate:oracle-linux    # sweep mode: every Oracle Linux package (capped a
 
 | Product | Boundary points tested | TP | Precision | Recall | F1 |
 |---|---:|---:|---:|---:|---:|
-| Red Hat (RHEL 8+9) | 34,677 | 13,060,186 | 100.00% | 100.00% | 100.00% |
-| Oracle Linux | 39,163 | 4,619,908 | 100.00% | 100.00% | 100.00% |
+| Red Hat (RHEL 8+9) | 35,592 | 14,408,131 | 100.00% | 100.00% | 100.00% |
+| Oracle Linux | 39,574 | 4,575,736 | 100.00% | 100.00% | 100.00% |
 
-*RHEL measured 2026-12-09 with v0.11.0, right after importing each feed (`import:redhat`, `import:oracle-linux`), so the database and the live feed the ground truth is built from hold the same advisories: no false positive or false negative at any of the 34,677 points. Oracle Linux measured 2026-12-15, after the scheduled import, with the two changes below: no false positive or false negative at any of the 39,163 points (the 2026-12-09 run had 1,441 false positives, explained below). Two changes since the 2026-12-07 figures below closed the false negatives:*
+*Measured 2026-12-29, on that day's import. Every point was measured: since #254 the RHEL sweep and the Ubuntu, Debian and Alpine checks below read every page of a long result, and a point whose request fails is reported as not measured, and makes the script exit with an error, rather than counting as a miss or being passed over.*
+
+*The runs before that, with the same result: RHEL 2026-12-09 (34,677 points, 13,060,186 true positives) with v0.11.0, right after importing each feed (`import:redhat`, `import:oracle-linux`), so the database and the live feed the ground truth is built from hold the same advisories: no false positive or false negative at any of the 34,677 points. Oracle Linux 2026-12-15, after the scheduled import, with the two changes below: no false positive or false negative at any of the 39,163 points (the 2026-12-09 run had 1,441 false positives, explained below). Two changes after the 2026-12-07 figures below closed the false negatives:*
 
 1. *#210: the RHEL 8 and RHEL 9 jobs share the source `red-hat`, and each replaced all of a shared advisory's rows (249 RHSAs cover both releases), so the job that ran last removed the other release's. Each job now replaces only its own release's rows.*
 2. *#211: both sweeps' ground truth compared a module stream's floor (`versionStart`, written without an epoch) with the queried version including its epoch (`1:20.11.1`), so it expected nothing for every epoch'd module package, while the search strips the epoch first (`stripRpmEpoch()`).*
@@ -152,6 +154,15 @@ pnpm validate:nodejs --vendor=oracle-linux  # sweep mode, vendor=oracle-linux
 
 The table above was measured when the fetchers stored a fix's version without its epoch. Since 2026-09-02 they keep it (every `nodejs` fix carries epoch 1), and `validate-nodejs.ts` still queried without one, which reads as epoch 0 and so as older than every fix: the sweep then measured about 16% precision (RHEL) and 14% (Oracle Linux). That was an artifact of the script, not of search: a real host sends the epoch. The counts are not directly comparable with the table above: the data has changed since, and the boundary points went from 154 to 162.
 
+**Re-measured 2026-12-29:**
+
+| Vendor | Boundary points | TP | FP | FN | Precision | Recall | F1 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Red Hat (RHEL 8+9) | 162 | 2,695 | 3,378 | 1,072 | **44.38%** | 71.54% | 54.78% |
+| Oracle Linux | 162 | 2,353 | 3,023 | 1,414 | **43.77%** | 62.46% | 51.47% |
+
+Precision fell because of the reference, not the search. On RHEL, true positives and false negatives are the same as on 2026-12-05, and 626 of the 677 added false positives are 32 CVEs from Red Hat advisories imported since then, none of which the security-wg index lists. A Red Hat `nodejs` advisory also covers CVEs the index does not carry, and the sweep counts every one of those as a false positive. Among the CVEs the index does list, there are 504 false positives on RHEL (precision 84.25%) and 432 on Oracle Linux (84.49%).
+
 ## Boundary-value sweep (Microsoft)
 
 Windows Server, the .NET Framework on it, Exchange Server and SQL Server, all read from MSRC's monthly CVRF documents ([how they are imported](docs/data-sources.md#microsoft-windows-server)).
@@ -190,7 +201,7 @@ Not checked on a real host: Windows Server 2016 and 2019, any Server Core instal
 
 ## Sampled spot check (Ubuntu / Debian / Alpine)
 
-Unlike the vendor OVAL/HTML sources above, OSV data arrives as already-structured JSON with no scrape/parse step of our own — the imported `OSVAffectedPackage` rows already *are* the ground truth, so these scripts read the DB directly instead of re-fetching anything live. These ecosystems have millions of rows (Ubuntu alone: ~1.9M) — several orders of magnitude past what an exhaustive sweep can cover — so this is a bounded **sample**, not exhaustive: 500 rows with an enumerated `affectedVersions` list (exercises the pre-existing exact-match path) plus 500 rows with only a continuous range and no enumerated list (exercises the dpkg-range fallback described below).
+Unlike the vendor OVAL/HTML sources above, OSV data arrives as already-structured JSON with no scrape/parse step of our own — the imported `OSVAffectedPackage` rows already *are* the ground truth, so these scripts read the DB directly instead of re-fetching anything live. These ecosystems have millions of rows (Ubuntu alone: ~1.9M) — several orders of magnitude past what an exhaustive sweep can cover — so this is a bounded **sample**, not exhaustive: up to 500 rows with an enumerated `affectedVersions` list (exercises the pre-existing exact-match path) plus 500 rows with only a continuous range and no enumerated list (exercises the dpkg-range fallback described below).
 
 Investigating what "ground truth" should mean here surfaced a real, previously-undiscovered bug before any sweep script was even written: most Debian OSV entries (and a smaller fraction of Ubuntu/Alpine ones) publish *only* a continuous `introduced`/`fixed` range with no enumerated `versions` list at all. Since distro-ecosystem search used exact-match against `affectedVersions` exclusively, **version-specific search silently returned nothing for ~68% of Debian's OSV data**, regardless of what version was queried. Fixed by implementing `compareDpkgVersions()` ([`src/utils/dpkg-version.ts`](src/utils/dpkg-version.ts), the dpkg version-comparison algorithm) as a range-comparison fallback — exact-match is tried first, falling back to range comparison only when the enumerated list doesn't contain (or doesn't exist for) the queried version. See [docs/known-issues.md](docs/known-issues.md) for more detail.
 
@@ -202,11 +213,13 @@ pnpm validate:alpine
 
 | Ecosystem | Points tested | TP | Precision | Recall | F1 |
 |---|---:|---:|---:|---:|---:|
-| Debian | 1,500 | 999 | 100.00% | 99.90% | 99.95% |
-| Ubuntu | 1,500 | 1,000 | 100.00% | 100.00% | 100.00% |
-| Alpine | 1,039 | 539 | 100.00% | 100.00% | 100.00% |
+| Debian | 1,487 | 996 | 100.00% | 100.00% | 100.00% |
+| Ubuntu | 1,499 | 1,000 | 100.00% | 100.00% | 100.00% |
+| Alpine | 666 | 166 | 100.00% | 100.00% | 100.00% |
 
-*Reproduced 2026-07-26 (post-fix). Debian's single miss involves a Bazaar-revision-style version string (`0~bzrNNN`) where the synthetic "fixed-1" boundary point doesn't land exactly one real dpkg-ordering step below the actual fixed version — a quirk of deriving a boundary point automatically for an unusual version scheme, not a reproduced search miss on real advisory data.*
+*Measured 2026-12-29. Every point was measured. Alpine has fewer points than before because only 4 of its imported rows still carry an enumerated version list, so this now checks almost only the range comparison. A version is not expected to be clean at one record's fix when another record of the same CVE and package names a later fix.*
+
+*In the 2026-07-26 run (Debian 1,500 points, Ubuntu 1,500, Alpine 1,039), Debian's single miss involved a Bazaar-revision-style version string (`0~bzrNNN`) where the synthetic "fixed-1" boundary point didn't land exactly one real dpkg-ordering step below the actual fixed version — a quirk of deriving a boundary point automatically for an unusual version scheme, not a reproduced search miss on real advisory data.*
 
 ## Single-version spot check (openssl / PostgreSQL)
 
@@ -301,14 +314,19 @@ pnpm validate:almalinux-redhat almalinux   # one distro only
 
 | Distro | Major | Non-module coverage | Non-module agreement | Module coverage | Module agreement |
 |---|---|---:|---:|---:|---:|
-| AlmaLinux | 8 | 93% | 97% | 57% | 92% |
-| AlmaLinux | 9 | 97% | 91% | 86% | 88% |
+| AlmaLinux | 8 | 92% | 99% | 69% | 94% |
+| AlmaLinux | 9 | 97% | 92% | 87% | 91% |
 | AlmaLinux | 10 | 97% | 88% | n/a (RHEL 10 has no modules) | n/a |
-| Rocky Linux | 8 | 69% | 98% | 54% | 89% |
-| Rocky Linux | 9 | 66% | 93% | 43% | 87% |
-| Rocky Linux | 10 | 65% | 94% | n/a | n/a |
+| Rocky Linux | 8 | 66% | 99% | 52% | 87% |
+| Rocky Linux | 9 | 68% | 97% | 39% | 91% |
+| Rocky Linux | 10 | 68% | 94% | n/a | n/a |
 
-*Measured 2026-12-07, after the module-build fix (#200). On the same database, the search code before it agreed on modules at 87% (AlmaLinux 8), 79% (AlmaLinux 9), 87% (Rocky 8) and 87% (Rocky 9): a module stream's fix had kept flagging the same package built outside the module. First measured 2026-11-26.* Modular packages (php, nodejs, ... — RHEL 8/9 AppStream only, dropped in RHEL 10) need dedicated matching (`matchesBorrowedModuleBuild()` in `search-helpers.ts`): AlmaLinux and Rocky each assign their own independent module build+hash counter after the stream tag (`module_el9.2.0+24+9207bbc0` vs Red Hat's own `module+el9.2.0+17911+b059dfc2`), not numerically comparable across vendors, and Red Hat republishes several parallel module streams (nodejs:14/16/18, ...) under the same package name in one point release — only a row sharing the query's own stream tag is even a candidate. Module coverage runs lower than non-module: AlmaLinux/Rocky sometimes ship a fix in an earlier point release than any Red Hat row shares a stream tag with yet (same phenomenon as the point-release gap below, per module stream instead of per package) — that case returns no row at all rather than a wrong one, costing coverage, not a false "still unfixed".
+*Measured 2026-12-29, after two changes in #253, so the figures are not directly comparable with the earlier ones:*
+
+1. *An AlmaLinux or Rocky advisory often fixes several CVEs. Only one of them was stored as the advisory's CVE, and only that one was compared; now every CVE the advisory lists is.*
+2. *The module stream of an installed build is read from its version where that is reliable (`inferModuleStream()`): every build of `php:8.1` is 8.1.x. A Red Hat fix is then compared when it is of the same stream, from the same point release or a later one. It is taken as reliable for a package only when it holds for every fix whose advisory names a stream. Checked by leaving each advisory out in turn, the answer was wrong for 2 of 6,815 fixes. For the other packages (podman, most perl modules) the stream stays unknown.*
+
+*Measured on 2026-12-07, after the module-build fix (#200): AlmaLinux 8 agreed on modules at 92%, AlmaLinux 9 at 88%, Rocky 8 at 89% and Rocky 9 at 87%. On the same database, the search code before it agreed on modules at 87% (AlmaLinux 8), 79% (AlmaLinux 9), 87% (Rocky 8) and 87% (Rocky 9): a module stream's fix had kept flagging the same package built outside the module. First measured 2026-11-26.* Modular packages (php, nodejs, ... — RHEL 8/9 AppStream only, dropped in RHEL 10) need dedicated matching (`matchesBorrowedModuleBuild()` in `search-helpers.ts`): AlmaLinux and Rocky each assign their own independent module build+hash counter after the stream tag (`module_el9.2.0+24+9207bbc0` vs Red Hat's own `module+el9.2.0+17911+b059dfc2`), not numerically comparable across vendors, and Red Hat republishes several parallel module streams (nodejs:14/16/18, ...) under the same package name in one point release. Where the stream is known from the version (item 2 above), only a row of that stream is a candidate; otherwise, only a row sharing the query's own stream tag is. Module coverage runs lower than non-module: AlmaLinux/Rocky sometimes ship a fix that no Red Hat row of the same stream or stream tag matches yet (same phenomenon as the point-release gap below, per module stream instead of per package) — that case returns no row at all rather than a wrong one, costing coverage, not a false "still unfixed".
 
 Finding this also surfaced a latent bug in `matchesRpmVersionRange()` itself, affecting native Red Hat/Oracle Linux matching too, not just this borrowed path: its `versionStart` floor (a bare, epoch-less module-stream label such as `"16.0"`) was compared directly against an epoch-bearing installed version, letting the epoch alone decide the comparison before the stream digits were ever read — an installed `nodejs:16` build (epoch 1) numerically "passed" the unrelated `nodejs:18` stream's floor (epoch 0) on the epoch difference alone. Fixed by stripping the query's own epoch before this one comparison (`stripRpmEpoch()` in `rpm-version.ts`).
 
