@@ -728,6 +728,72 @@ export function keepsRedHatRebuild(ecosystem: string | undefined): boolean {
   return !!ecosystem && ecosystem.startsWith('AlmaLinux:');
 }
 
+// "postgresql:15" in "Important: postgresql:15 security update".
+const MODULE_STREAM_NAME = /(?:^|\s)[A-Za-z0-9][\w.+-]*:([\w.-]+)(?=\s|$)/g;
+const NUMERIC_STREAM = /^\d+(\.\d+)*$/;
+
+/**
+ * The label of the module stream an AlmaLinux / Rocky Linux advisory is for, from its summary
+ * ("Important: postgresql:15 security update" -> "15"). Null when it names none, or several.
+ */
+export function moduleStreamLabel(summary: string | null | undefined): string | null {
+  if (!summary) return null;
+  const labels = new Set([...summary.matchAll(MODULE_STREAM_NAME)].map((m) => m[1]));
+  return labels.size === 1 ? [...labels][0] : null;
+}
+
+// npm is built with nodejs and carries that version in its release: "1:10.2.4-1.18.19.1.1.module_el9..."
+// is the npm 10.2.4 of nodejs 18.19.1, and the stream is the one of nodejs.
+const PARENT_VERSION_RELEASE = /-\d+\.(\d+\.\d+\.\d+)\.\d+\.module[_+]/i;
+
+/** Whether a build is of a stream labelled with a version: php "8.1.27-1..." is of "8.1", not of "8.10". */
+export function versionHasStreamLabel(evr: string, label: string): boolean {
+  if (!NUMERIC_STREAM.test(label)) return false;
+  const version = evr.match(PARENT_VERSION_RELEASE)?.[1] ?? evr.slice(evr.indexOf(':') + 1).split('-')[0];
+  return version === label || version.startsWith(`${label}.`);
+}
+
+/**
+ * The module stream an installed build is of, as far as its version tells: a stream's label,
+ * or `{ label: null }` when it is of none of the streams the advisories name.
+ */
+export type InstalledModuleStream = { label: string | null };
+
+type StreamRow = { fixedVersion: string | null; vulnerability: { summary: string | null } };
+
+/** The stream of a fix that is a module build, when its advisory names it. */
+function fixStreamLabel(row: StreamRow): string | null {
+  return isModuleBuild(row.fixedVersion) ? moduleStreamLabel(row.vulnerability.summary) : null;
+}
+
+/**
+ * Tells the module stream of an installed build from its version. An RPM's version string does
+ * not name its stream, but for most packages the two correspond: every php of the stream php:8.1
+ * is 8.1.x. That is taken as known only when it holds for every fix of the package the advisories
+ * name a stream for. podman (container-tools:rhel8) or most perl modules fail it, and get null: unknown, with every stream's fixes compared as before.
+ *
+ * Checked by leaving each advisory out in turn and asking for its own fixes' stream (2026-12-29):
+ * wrong for 2 of the 6,815 fixes of AlmaLinux and Rocky Linux 8 and 9 it gave an answer for.
+ */
+export function inferModuleStream(rows: StreamRow[], version: string): InstalledModuleStream | null {
+  const labels = new Set<string>();
+  for (const row of rows) {
+    const label = fixStreamLabel(row);
+    if (label === null) continue;
+    if (!versionHasStreamLabel(row.fixedVersion!, label)) return null;
+    labels.add(label);
+  }
+  if (labels.size === 0) return null;
+  const own = [...labels].filter((label) => versionHasStreamLabel(version, label));
+  return own.length > 1 ? null : { label: own[0] ?? null };
+}
+
+/** Whether a fix is for another module stream than the installed build's: not an update the build can get. */
+export function isOtherStreamFix(row: StreamRow, stream: InstalledModuleStream): boolean {
+  const label = fixStreamLabel(row);
+  return label !== null && label !== stream.label;
+}
+
 /** Whether an EVR is a DNF module build ("...module+el8.10.0+...", "...module_el8.6.0+..."). */
 export function isModuleBuild(evr: string | null | undefined): boolean {
   return !!evr && MODULE_BUILD_PATTERN.test(evr);
@@ -799,14 +865,25 @@ export function compareBorrowedModuleBuild(a: string, b: string, keepRebuild = f
  * normalizeBorrowedModuleBuild()'s comment). An unconditional "confirmed
  * unfixed" row (no versionEnd) makes no per-stream claim at all, so it
  * applies regardless of stream, same as matchesRpmVersionRange().
+ *
+ * The tag names a point release, not a stream, so the tag alone also hides every fix the
+ * stream got in a later point release: php 8.1.14 of el9.2.0 is missing the fix in 8.1.27
+ * of el9.4.0. With the installed stream's label known (inferModuleStream()), a row is judged
+ * by that instead: a fix whose version is of the same stream, from the same point release or
+ * a later one. An earlier one's is an extended-support backport, not an update for this build.
  */
 export function matchesBorrowedModuleBuild(
   row: { versionStart: string | null; versionEnd: string | null; patchAvailable?: boolean | null },
   version: string,
   keepRebuild = false,
+  streamLabel: string | null = null,
 ): boolean {
   if (!row.versionEnd) return row.patchAvailable === false;
-  if (moduleStreamTag(row.versionEnd) !== moduleStreamTag(version)) return false;
+  const fixTag = moduleStreamTag(row.versionEnd);
+  const ownTag = moduleStreamTag(version);
+  if (streamLabel !== null && fixTag && ownTag) {
+    if (!versionHasStreamLabel(row.versionEnd, streamLabel) || compareRpmVersions(fixTag, ownTag) < 0) return false;
+  } else if (fixTag !== ownTag) return false;
   return matchesRpmVersionRange(
     { ...row, versionEnd: normalizeBorrowedModuleBuild(row.versionEnd, keepRebuild) },
     normalizeBorrowedModuleBuild(version, keepRebuild),
@@ -952,7 +1029,7 @@ export function rpmVersionLine(evr: string): string {
 }
 
 /**
- * The vulnerabilities (master ids) that the distribution's own records, AlmaLinux's or
+ * The vulnerabilities (master ids and CVE ids) that the distribution's own records, AlmaLinux's or
  * Rocky Linux's, call fixed for this build: a record of this package whose fix applies to it
  * (rpmFixApplies()) and that it has reached. Red Hat's rows, borrowed for what these
  * distributions do not publish, are not applied to these: the distribution's own statement
@@ -962,29 +1039,36 @@ export function rpmVersionLine(evr: string): string {
  *
  * For a module build the fix must also be of its upstream version line (rpmVersionLine()):
  * module streams of one package sit side by side (php 7.4, 8.0, 8.2), and a fix of one stream
- * says nothing about a newer one.
+ * says nothing about a newer one. Where the installed stream is known (inferModuleStream()) and
+ * the advisory names its own, those decide instead: nodejs 20.11 and 20.19 are one stream.
  */
-export function distroFixedMasters<R extends { fixedVersion: string | null; vulnerability: { masterVulnId: string | null } }>(
+export function distroFixedIds<R extends { fixedVersion: string | null; vulnerability: { masterVulnId: string | null; cveIds: string[]; summary: string | null } }>(
   rows: R[],
   version: string,
   moduleAware: boolean,
+  stream: InstalledModuleStream | null = null,
 ): Set<string> {
   const fixed = new Set<string>();
   const cmp = moduleAware ? (a: string, b: string) => compareBorrowedModuleBuild(a, b, true) : compareRpmVersions;
   for (const r of rows) {
-    const master = r.vulnerability.masterVulnId;
-    if (!master || !r.fixedVersion) continue;
+    if (!r.fixedVersion) continue;
     if (!rpmFixApplies(r.fixedVersion, version)) continue;
-    if (isModuleBuild(version) && rpmVersionLine(r.fixedVersion) !== rpmVersionLine(version)) continue;
-    const c = cmp(version, r.fixedVersion);
-    if (c !== null && c >= 0) fixed.add(master);
+    if (isModuleBuild(version)) {
+      const sameStream = stream && fixStreamLabel(r) !== null
+        ? !isOtherStreamFix(r, stream)
+        : rpmVersionLine(r.fixedVersion) === rpmVersionLine(version);
+      if (!sameStream) continue;
+    }
+    if (cmp(version, r.fixedVersion) < 0) continue;
+    if (r.vulnerability.masterVulnId) fixed.add(r.vulnerability.masterVulnId);
+    for (const cve of r.vulnerability.cveIds) fixed.add(cve);
   }
   return fixed;
 }
 
 /**
  * A borrowed Red Hat VEX statement that the package is unfixed (affected, deferred, will not
- * fix, ...): the only Red Hat results distroFixedMasters() may set aside. A Red Hat row with a
+ * fix, ...): the only Red Hat results distroFixedIds() may set aside. A Red Hat row with a
  * fix (an RHSA, or a RHEL 10 VEX fix) is not one.
  */
 export function isBorrowedUnfixedStatement(r: Pick<VulnerabilityResult, 'sources' | 'fixStatus'>): boolean {

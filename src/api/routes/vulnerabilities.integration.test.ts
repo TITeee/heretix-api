@@ -473,6 +473,45 @@ describe('GET /api/v1/vulnerabilities/search', () => {
     expect(libbar[0].fixedVersion).toBe('0:2.0-5.el8_10');
   });
 
+  it('reports every CVE of an AlmaLinux advisory, for the installed module stream only', async () => {
+    const alsa = (id: string, stream: string, fixed: string, upstream: string[], ecosystem = 'AlmaLinux:9') => importOSVData({
+      id, modified: '2026-01-01T00:00:00Z', summary: `Important: ${stream} security update`, aliases: [], upstream,
+      affected: [{ package: { ecosystem, name: 'postgresql-server' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed }] }] }],
+    });
+    await alsa('ALSA-2026:2001', 'postgresql:15', '0:15.8-1.module_el9.4.0+100+aaaaaaaa', ['CVE-2026-70001', 'CVE-2026-70002']);
+    await alsa('ALSA-2026:2002', 'postgresql:16', '0:16.4-1.module_el9.4.0+101+bbbbbbbb', ['CVE-2026-70002', 'CVE-2026-70003']);
+    // Red Hat: a fix of the 15 stream in a later point release, and an "unfixed" statement
+    // about the second CVE of an advisory the later build below has reached.
+    await importAdvisoryData({
+      externalId: 'RHSA-2026:2003', cveId: 'CVE-2026-70004', rawData: {},
+      affectedProducts: [{ vendor: 'red-hat-9', product: 'postgresql-server', versionStart: '15.0', versionEnd: '0:15.10-1.module+el9.5.0+22000+cccccccc', patchAvailable: true }],
+    }, 'red-hat');
+    await importAdvisoryData({
+      externalId: 'CVE-2026-70002', cveId: 'CVE-2026-70002', rawData: {},
+      affectedProducts: [{ vendor: 'red-hat-9', product: 'postgresql-server', patchAvailable: false, fixStatus: 'affected' }],
+    }, 'red-hat-vex');
+
+    const find = async (version: string, ecosystem = 'AlmaLinux:9') => {
+      const { body } = await search(app, `package=postgresql-server&version=${encodeURIComponent(version)}&ecosystem=${encodeURIComponent(ecosystem)}`);
+      return new Map<string, { fixedVersion: string | null; aliases: string[] }>(body.results.map((r: { externalId: string }) => [r.externalId, r]));
+    };
+    const old = await find('0:15.3-1.module_el9.2.0+40+dddddddd');
+    expect([...old.keys()].sort()).toEqual(['CVE-2026-70001', 'CVE-2026-70002', 'CVE-2026-70004']);
+    expect(old.get('CVE-2026-70002')).toMatchObject({ fixedVersion: '0:15.8-1.module_el9.4.0+100+aaaaaaaa' });
+    expect(old.get('CVE-2026-70002')!.aliases).toContain('ALSA-2026:2001');
+
+    // Past the 15 stream's fixes: neither the 16 stream's nor Red Hat's statement is left.
+    expect([...(await find('0:15.10-1.module_el9.5.0+120+eeeeeeee')).keys()]).toEqual([]);
+
+    // Rocky Linux names one stream only; AlmaLinux's advisories tell the other.
+    await alsa('RLSA-2026:2002', 'postgresql:16', '0:16.4-1.module+el9.4.0+201+bbbbbbbb', ['CVE-2026-70003'], 'Rocky Linux:9');
+    expect([...(await find('0:15.10-1.module+el9.5.0+220+eeeeeeee', 'Rocky Linux:9')).keys()]).toEqual(['CVE-2026-70002']);
+
+    // The detail of a CVE that is not the advisory's first still shows the advisory.
+    const detail = await app.inject({ method: 'GET', url: '/api/v1/vulnerabilities/CVE-2026-70002', headers: { 'x-api-key': API_KEY } });
+    expect(detail.json().osvVulnerabilities.map((v: { osvId: string }) => v.osvId).sort()).toEqual(['ALSA-2026:2001', 'ALSA-2026:2002']);
+  });
+
   it('compares PAN rows in hotfix order, and every other vendor as before', async () => {
     // One PAN-OS maintenance-release range as parseCsaf() now writes it
     // (CVE-2025-0126's 10.2 line: 10.2.5 up to, not including, 10.2.9-h13).

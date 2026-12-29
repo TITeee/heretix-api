@@ -29,7 +29,7 @@
  */
 import 'dotenv/config';
 import { prisma, closeDb } from '../db/client.js';
-import { matchesRpmVersionRange, matchesBorrowedModuleBuild, moduleStreamTag, keepsRedHatRebuild } from '../utils/search-helpers.js';
+import { matchesRpmVersionRange, matchesBorrowedModuleBuild, moduleStreamTag, keepsRedHatRebuild, inferModuleStream, versionHasStreamLabel, type InstalledModuleStream } from '../utils/search-helpers.js';
 
 const MAJORS = ['8', '9', '10'];
 // Below this, something regressed -- the measured baseline (2026-11-26) is
@@ -70,11 +70,25 @@ async function checkDistro(ecosystemBase: 'AlmaLinux' | 'Rocky Linux'): Promise<
     const ecosystem = `${ecosystemBase}:${major}`;
     const vendor = `red-hat-${major}`;
 
-    const almaFixed = (await prisma.oSVAffectedPackage.findMany({
-      where: { ecosystem, fixedVersion: { not: null } },
-      select: { packageName: true, fixedVersion: true, vulnerability: { select: { cveId: true } } },
-    })).filter((r): r is typeof r & { packageName: string; fixedVersion: string; vulnerability: { cveId: string } } =>
-      !!r.vulnerability.cveId && !!r.packageName && !!r.fixedVersion);
+    const fixRows = await prisma.oSVAffectedPackage.findMany({
+      where: { ecosystem: { in: [...new Set([ecosystem, `AlmaLinux:${major}`])] }, fixedVersion: { not: null } },
+      select: { ecosystem: true, packageName: true, fixedVersion: true, vulnerability: { select: { cveId: true, cveIds: true, summary: true } } },
+    });
+    // Every CVE an advisory lists, as the live search reports them.
+    const almaFixed = fixRows.filter(r => r.ecosystem === ecosystem).flatMap(r => {
+      const { cveId, cveIds } = r.vulnerability;
+      return (cveIds.length > 0 ? cveIds : cveId ? [cveId] : []).map(cve => (
+        { packageName: r.packageName, fixedVersion: r.fixedVersion!, vulnerability: { cveId: cve } }
+      ));
+    });
+    const rowsByPackage = new Map<string, typeof fixRows>();
+    for (const r of fixRows) (rowsByPackage.get(r.packageName) ?? rowsByPackage.set(r.packageName, []).get(r.packageName)!).push(r);
+    const streams = new Map<string, InstalledModuleStream | null>();
+    const streamOf = (packageName: string, version: string) => {
+      const key = `${packageName}\0${version}`;
+      if (!streams.has(key)) streams.set(key, inferModuleStream(rowsByPackage.get(packageName) ?? [], version));
+      return streams.get(key)!;
+    };
 
     if (almaFixed.length === 0) {
       console.log(`${major}: no ${ecosystem} OSV rows with a fixed version locally -- skipped`);
@@ -82,10 +96,11 @@ async function checkDistro(ecosystemBase: 'AlmaLinux' | 'Rocky Linux'): Promise<
     }
 
     const cveIds = [...new Set(almaFixed.map(r => r.vulnerability.cveId))];
-    const rhRows = await prisma.advisoryAffectedProduct.findMany({
-      where: { vendor, advisory: { cveId: { in: cveIds } } },
+    const wanted = new Set(cveIds);
+    const rhRows = (await prisma.advisoryAffectedProduct.findMany({
+      where: { vendor, advisory: { cveId: { not: null } } },
       select: { product: true, versionStart: true, versionEnd: true, patchAvailable: true, streamFixes: true, advisory: { select: { cveId: true } } },
-    });
+    })).filter(r => wanted.has(r.advisory.cveId!));
     const rhByKey = new Map<string, typeof rhRows>();
     for (const r of rhRows) {
       const key = `${r.advisory.cveId}::${r.product}`;
@@ -111,15 +126,17 @@ async function checkDistro(ecosystemBase: 'AlmaLinux' | 'Rocky Linux'): Promise<
       if (isModule) {
         // "Covered" means some row even speaks to this query's module stream:
         // either an unconditional "confirmed unfixed" row (no versionEnd,
-        // applies regardless of stream) or one whose own versionEnd carries
-        // the same stream tag as the query (matchesBorrowedModuleBuild()
-        // rejects any other stream on its own, see its comment).
-        const queryStream = moduleStreamTag(r.fixedVersion);
-        const sameStreamRow = rh.some(x => (!x.versionEnd && x.patchAvailable === false) || moduleStreamTag(x.versionEnd) === queryStream);
+        // applies regardless of stream) or one of the query's stream: by its
+        // label where the version tells it, else by the same stream tag
+        // (matchesBorrowedModuleBuild() rejects any other, see its comment).
+        const queryTag = moduleStreamTag(r.fixedVersion);
+        const label = streamOf(r.packageName, r.fixedVersion)?.label ?? null;
+        const sameStreamRow = rh.some(x => (!x.versionEnd && x.patchAvailable === false) ||
+          (x.versionEnd && label !== null ? versionHasStreamLabel(x.versionEnd, label) : moduleStreamTag(x.versionEnd) === queryTag));
         if (!sameStreamRow) { row.moduleNoCoverage++; continue; }
 
         row.moduleCoveredPairs++;
-        const stillVulnerable = rh.some(x => matchesBorrowedModuleBuild(x, r.fixedVersion, keepsRedHatRebuild(ecosystem)));
+        const stillVulnerable = rh.some(x => matchesBorrowedModuleBuild(x, r.fixedVersion, keepsRedHatRebuild(ecosystem), label));
         if (stillVulnerable) {
           row.moduleDisagree++;
           if (row.disagreeSample.length < 8) {

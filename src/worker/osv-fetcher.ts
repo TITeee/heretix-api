@@ -49,6 +49,7 @@ export interface OSVVulnerability {
     url: string;
   }>;
   upstream?: string[];
+  related?: string[];
   database_specific?: Record<string, unknown>;
   schema_version?: string;
 }
@@ -527,6 +528,21 @@ export function osvRecordCveId(osvData: Pick<OSVVulnerability, 'id' | 'aliases' 
     null;
 }
 
+const DISTRO_ADVISORY_ID = /^(AL|RL|RX)[SBE]A-/;
+
+/**
+ * Every CVE an AlmaLinux or Rocky Linux advisory lists. Their records are one per advisory
+ * (ALSA-…, RLSA-…), and one advisory fixes many CVEs, named in `upstream` or, in some, only
+ * in `related`. Empty for every other record: those are about one vulnerability, which
+ * osvRecordCveId() names, and their `related` ids are other vulnerabilities.
+ * Migration 20261229120000_add_osv_cve_ids does the same for the records stored before.
+ */
+export function listedCveIds(osvData: Pick<OSVVulnerability, 'id' | 'aliases' | 'upstream' | 'related'>): string[] {
+  if (!DISTRO_ADVISORY_ID.test(osvData.id)) return [];
+  const ids = [osvData.aliases, osvData.upstream, osvData.related].flatMap((list) => (Array.isArray(list) ? list : []));
+  return [...new Set(ids.filter((id) => CVE_ID.test(id)))].sort();
+}
+
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
 /** GHSA first, then each source's own ids (PYSEC, RUSTSEC, GO, ...), malicious-package reports (MAL) last. */
@@ -719,6 +735,7 @@ export async function importOSVData(osvData: OSVVulnerability): Promise<'inserte
   logger.info({ osvId: osvData.id }, 'Importing OSV vulnerability');
 
   const cveId = osvRecordCveId(osvData);
+  const cveIds = listedCveIds(osvData);
 
   const { severity, cvssScore } = extractOSVSeverityFields(osvData);
   const recordDistroPriority = extractRecordDistroPriority(osvData);
@@ -737,6 +754,7 @@ export async function importOSVData(osvData: OSVVulnerability): Promise<'inserte
         create: {
           osvId: osvData.id,
           cveId,
+          cveIds,
           aliases: osvData.aliases ?? [],
           source: 'osv',
           ecosystem: osvData.affected?.[0]?.package?.ecosystem,
@@ -751,6 +769,7 @@ export async function importOSVData(osvData: OSVVulnerability): Promise<'inserte
         },
         update: {
           cveId,
+          cveIds,
           aliases: osvData.aliases ?? [],
           rawData: osvData as unknown as Prisma.InputJsonValue,
           packageName: osvData.affected?.[0]?.package?.name,
@@ -764,6 +783,13 @@ export async function importOSVData(osvData: OSVVulnerability): Promise<'inserte
 
       // Upsert into master table
       await upsertMasterFromOSV(tx, { id: vulnerability.id, cveId, osvId: osvData.id }, osvData);
+
+      // The other CVEs of the advisory need a master to be reported by. The advisory's own
+      // severity and summary cover all of its CVEs together, so they are not copied to each:
+      // NVD and the other feeds fill the row in.
+      if (cveIds.length > 0) {
+        await tx.vulnerability.createMany({ data: cveIds.map((id) => ({ cveId: id })), skipDuplicates: true });
+      }
 
       // Delete existing affected packages
       await tx.oSVAffectedPackage.deleteMany({

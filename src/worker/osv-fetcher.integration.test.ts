@@ -518,3 +518,27 @@ describe('mergeOsvAliasGroups and pruneOrphanOsvMasters — data imported before
     expect(await prisma.vulnerability.findUnique({ where: { cveId: 'CVE-2026-7002' } })).not.toBeNull();
   });
 });
+
+describe('importOSVData — every CVE of a distro advisory', () => {
+  it('stores each CVE an AlmaLinux / Rocky Linux advisory lists, with a master for each, and nothing malformed', async () => {
+    await prisma.vulnerability.create({ data: { cveId: 'CVE-2026-60002', severity: 'HIGH', summary: 'kept' } });
+    await importOSVData(makeOsv({
+      id: 'ALSA-2026:60001', aliases: [], upstream: ['CVE-2026-60003', 'CVE-2026-60002', 'CVE-2026-60003'],
+      related: ['CVE-2026-60004', 'CVE-2026-', "CVE-2026-60005'; --", 'cve-2026-60006', 'ALSA-2026:9', ''],
+    }));
+    const record = await prisma.oSVVulnerability.findUniqueOrThrow({ where: { osvId: 'ALSA-2026:60001' } });
+    expect(record.cveIds).toEqual(['CVE-2026-60002', 'CVE-2026-60003', 'CVE-2026-60004']);
+    const masters = await prisma.vulnerability.findMany({
+      where: { cveId: { startsWith: 'CVE-2026-6000' } }, orderBy: { cveId: 'asc' }, select: { cveId: true, severity: true, summary: true },
+    });
+    expect(masters.map((m) => m.cveId)).toEqual(record.cveIds);
+    expect(masters[0]).toMatchObject({ severity: 'HIGH', summary: 'kept' });
+    expect(masters[2]).toMatchObject({ severity: null, summary: null });
+  });
+
+  it('leaves other records with their own CVE alone', async () => {
+    await importOSVData(makeOsv({ id: 'GHSA-test-list-0001', aliases: ['CVE-2026-60010'], related: ['CVE-2026-60011'] }));
+    expect((await prisma.oSVVulnerability.findUniqueOrThrow({ where: { osvId: 'GHSA-test-list-0001' } })).cveIds).toEqual([]);
+    expect(await prisma.vulnerability.count({ where: { cveId: 'CVE-2026-60011' } })).toBe(0);
+  });
+});

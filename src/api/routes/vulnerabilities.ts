@@ -43,7 +43,10 @@ import {
   matchesRpmStyleOsvVersion,
   excludeLowPriorityUnfixed,
   dropRowsFixedBySibling,
-  distroFixedMasters,
+  distroFixedIds,
+  inferModuleStream,
+  isOtherStreamFix,
+  type InstalledModuleStream,
   isBorrowedRpmEcosystem,
   isBorrowedUnfixedStatement,
   matchesGoVersion,
@@ -225,6 +228,31 @@ const ADVISORY_FIX_ORDERS: ReadonlyMap<string, VersionOrder> = new Map(
   VENDORS_WITH_OWN_VERSION_ORDER.map(vendor => [OWN_VERSION_ORDER_SOURCES[vendor], orderByEncoding(v => encodeAdvisoryVersion(vendor, v))]),
 );
 
+/**
+ * The module stream an installed AlmaLinux / Rocky Linux module build is of, when its version
+ * tells (inferModuleStream()). Rocky Linux is asked with AlmaLinux's advisories beside its own:
+ * both rebuild the same streams, and Rocky Linux publishes fewer of them.
+ */
+async function findModuleStream(packageName: string, version: string, ecosystem: string): Promise<InstalledModuleStream | null> {
+  const release = ecosystem.slice(ecosystem.indexOf(':') + 1);
+  const rows = await prisma.oSVAffectedPackage.findMany({
+    where: { packageName, ecosystem: { in: [...new Set([ecosystem, `AlmaLinux:${release}`])] }, fixedVersion: { not: null } },
+    select: { fixedVersion: true, vulnerability: { select: { summary: true } } },
+  });
+  return inferModuleStream(rows, version);
+}
+
+/**
+ * The masters of the CVEs that advisories list, by CVE id. An AlmaLinux / Rocky Linux record is
+ * one advisory for many CVEs (OSVVulnerability.cveIds), and each is a finding of its own.
+ */
+async function listedCveMasters(records: { cveIds: string[] }[]) {
+  const cveIds = [...new Set(records.flatMap((r) => r.cveIds))];
+  if (cveIds.length === 0) return new Map<string, never>();
+  const masters = await prisma.vulnerability.findMany({ where: { cveId: { in: cveIds } }, select: masterSelect });
+  return new Map(masters.map((m) => [m.cveId!, m]));
+}
+
 /** Search master via OSV table */
 async function searchOSV(
   packageName: string,
@@ -233,8 +261,10 @@ async function searchOSV(
   ecosystem: string | undefined,
   source: SourcePackageRef = {},
   // Filled, for an AlmaLinux / Rocky Linux build, with the vulnerabilities its own records call
-  // fixed for it (distroFixedMasters()), so that Red Hat's borrowed rows are not applied to them.
+  // fixed for it (distroFixedIds()), so that Red Hat's borrowed rows are not applied to them.
   distroFixed?: Set<string>,
+  // The module stream of an AlmaLinux / Rocky Linux module build, when known (findModuleStream()).
+  moduleStream: InstalledModuleStream | null = null,
 ): Promise<VulnerabilityResult[]> {
   const isDistro = ecosystem ? isDistroEcosystem(ecosystem) : false;
   const isDpkgStyle = !!(ecosystem && isDpkgStyleDistro(ecosystem));
@@ -296,7 +326,7 @@ async function searchOSV(
     }
   }
 
-  const rows = await prisma.oSVAffectedPackage.findMany({
+  const allRows = await prisma.oSVAffectedPackage.findMany({
     where: { ...ecosystemFilter, packageName: packageNameFilter, ...versionFilter },
     include: {
       vulnerability: {
@@ -307,6 +337,7 @@ async function searchOSV(
           id: true,
           osvId: true,
           cveId: true,
+          cveIds: true,
           severity: true,
           cvssScore: true,
           distroPriority: true,
@@ -316,6 +347,10 @@ async function searchOSV(
       },
     },
   });
+
+  // Module streams of one package sit side by side, each with its own fixes: a postgresql:16 fix
+  // is not an update for a postgresql:15 build.
+  const rows = moduleStream ? allRows.filter(r => !isOtherStreamFix(r, moduleStream)) : allRows;
 
   const filteredRows = useDpkgRangeFallback
     ? rows.filter(r => matchesDpkgStyleVersion(r, matchVersion!))
@@ -334,16 +369,19 @@ async function searchOSV(
         : rows;
 
   if (distroFixed && useRpmRangeFallback && isBorrowedRpmEcosystem(ecosystem)) {
-    for (const id of distroFixedMasters(rows, version!, isBorrowedRedHatModuleBuild(ecosystem, version))) distroFixed.add(id);
+    for (const id of distroFixedIds(rows, version!, isBorrowedRedHatModuleBuild(ecosystem, version), moduleStream)) distroFixed.add(id);
   }
 
-  const trackerStatus = await trackerStatusFor(filteredRows);
+  const [trackerStatus, cveMasters] = await Promise.all([
+    trackerStatusFor(filteredRows),
+    listedCveMasters(filteredRows.map(r => r.vulnerability)),
+  ]);
   const fixOrder: VersionOrder = isDpkgStyle
     ? compareDpkgVersions
     : ecosystem && isRpmStyleOsvDistro(ecosystem) ? compareRpmVersions
       : ecosystem === 'Go' ? compareGoOrEncoded : PLAIN_VERSION_ORDER;
 
-  return filteredRows.map(r => {
+  return filteredRows.flatMap(r => {
     const v = r.vulnerability;
     // A row with a fix needs no reason for lacking one.
     const fix = !r.fixedVersion && v.cveId
@@ -351,8 +389,13 @@ async function searchOSV(
       : null;
     const fixFields = { fixStatus: fix?.fixStatus ?? null, fixStatusDetail: fix?.fixStatusDetail ?? null };
     const fixedVersion = fixAboveInstalled(r.fixedVersion ?? null, matchVersion, fixOrder);
-    if (v.masterVuln) {
-      return { ...masterToResult(v.masterVuln, approximate, 'osv', fixedVersion, v.osvId), distroPriority: r.distroPriority ?? v.distroPriority, ...fixFields };
+    // One finding per CVE of an advisory that lists several, else the record's own.
+    const listed = v.cveIds.flatMap(id => cveMasters.get(id) ?? []);
+    const masters = listed.length > 0 ? listed : v.masterVuln ? [v.masterVuln] : [];
+    if (masters.length > 0) {
+      return masters.map(master => (
+        { ...masterToResult(master, approximate, 'osv', fixedVersion, v.osvId), distroPriority: r.distroPriority ?? v.distroPriority, ...fixFields }
+      ));
     }
     // Fallback before backfill
     return {
@@ -953,12 +996,13 @@ async function searchAdvisoryRpm(
   moduleAware = false,
   // Whether the query's module rebuild number is Red Hat's (AlmaLinux) and so compared (keepsRedHatRebuild()).
   keepRebuild = false,
+  moduleStream: InstalledModuleStream | null = null,
 ): Promise<VulnerabilityResult[]> {
   const approximate = version === undefined;
   const { unconditional, ranged } = await getRpmProductIndex(product, vendor);
 
   const matchFn = moduleAware
-    ? (r: RpmAdvisoryRow, v: string) => matchesBorrowedModuleBuild(r, v, keepRebuild)
+    ? (r: RpmAdvisoryRow, v: string) => matchesBorrowedModuleBuild(r, v, keepRebuild, moduleStream?.label)
     : matchesRpmVersionRange;
   const order = moduleAware ? (a: string, b: string) => compareBorrowedModuleBuild(a, b, keepRebuild) : compareRpmVersions;
   const matchedRanged = version ? ranged.filter(r => matchFn(r, version)) : ranged;
@@ -1099,6 +1143,10 @@ async function searchAllVulnerabilities(
     // name them in other ways, if at all.
     const isWordPress = isWordPressEcosystem(normalizedEcosystem);
 
+    const moduleStream = isModuleBuild && !isCatalog
+      ? await findModuleStream(packageName, version!, normalizedEcosystem!)
+      : null;
+
     const distroFixed = new Set<string>();
     const [osvResults, nvdResults, borrowedOrAdvisoryResults, cnaResults] = isWordPress
       ? [[], [], await searchAdvisory(packageName, version, WORDPRESS_VENDOR), []]
@@ -1107,25 +1155,25 @@ async function searchAllVulnerabilities(
         // by name, with no ecosystem to filter NVD on.
         ? await Promise.all([[], searchNVD(packageName, version, versionInt, undefined), [], searchCna(packageName, version)])
         : await Promise.all([
-          isCatalog ? Promise.resolve([]) : searchOSV(packageName, version, versionInt, normalizedEcosystem, source, distroFixed),
+          isCatalog ? Promise.resolve([]) : searchOSV(packageName, version, versionInt, normalizedEcosystem, source, distroFixed, moduleStream),
           isDistro || isLanguage ? Promise.resolve([]) : searchNVD(packageName, version, versionInt, normalizedEcosystem),
           // A product the vendor advisories are asked about by name (ecosystem "advisory") is
           // searched there even when a catalog entry names it for NVD: Exchange Server is both.
           isCatalog && !isAdvisoryOnly ? Promise.resolve([]) : rpmVendor
-            ? searchAdvisoryRpm(packageName, version, rpmVendor, isModuleBuild, keepsRedHatRebuild(normalizedEcosystem))
+            ? searchAdvisoryRpm(packageName, version, rpmVendor, isModuleBuild, keepsRedHatRebuild(normalizedEcosystem), moduleStream)
             : (isDistro || isLanguage ? Promise.resolve([]) : searchAdvisory(packageName, version)),
           isDistro || isLanguage || isAdvisoryOnly ? Promise.resolve([]) : searchCna(packageName, version),
         ]);
 
     // AlmaLinux / Rocky Linux: Red Hat's VEX is borrowed for what the distribution does not
     // publish, its unfixed statements, so none of those is applied to a vulnerability the
-    // distribution's own records call fixed for this build (distroFixedMasters()), unless its
+    // distribution's own records call fixed for this build (distroFixedIds()), unless its
     // records also still match it. A Red Hat row with a fix stays: a fix newer than the
     // distribution's (Red Hat's second fix of an incomplete one) is one it may not have yet.
     const osvMatched = new Set(osvResults.map((r) => r.id));
     const advisoryResults = distroFixed.size === 0
       ? borrowedOrAdvisoryResults
-      : borrowedOrAdvisoryResults.filter((r) => !(isBorrowedUnfixedStatement(r) && distroFixed.has(r.id) && !osvMatched.has(r.id)));
+      : borrowedOrAdvisoryResults.filter((r) => !(isBorrowedUnfixedStatement(r) && (distroFixed.has(r.id) || distroFixed.has(r.externalId)) && !osvMatched.has(r.id)));
 
     const fixOrder: VersionOrder = normalizedEcosystem && isDpkgStyleDistro(normalizedEcosystem)
       ? compareDpkgVersions
@@ -1572,6 +1620,21 @@ export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
     cnaVulnerability: { include: { affectedProducts: true } },
   } as const;
 
+  /**
+   * Adds the OSV records that list the CVE without being linked to its master: an AlmaLinux /
+   * Rocky Linux advisory is linked to the first of its CVEs only (OSVVulnerability.cveIds).
+   */
+  const withListingAdvisories = async <M extends Prisma.VulnerabilityGetPayload<{ include: typeof masterInclude }>>(master: M): Promise<M> => {
+    if (!master.cveId) return master;
+    const linked = new Set(master.osvVulnerabilities.map((v) => v.id));
+    const listing = await prisma.oSVVulnerability.findMany({
+      where: { cveIds: { has: master.cveId } },
+      include: { affectedPackages: true },
+      orderBy: { osvId: 'asc' },
+    });
+    return { ...master, osvVulnerabilities: [...master.osvVulnerabilities, ...listing.filter((v) => !linked.has(v.id))] };
+  };
+
   fastify.get('/vulnerabilities/:id', async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
 
@@ -1582,7 +1645,7 @@ export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
     const byKey: Prisma.VulnerabilityWhereUniqueInput[] = [{ cveId: id }, { osvId: id }, { advisoryId: id }];
     for (const where of byKey) {
       const master = await prisma.vulnerability.findUnique({ where, include: masterInclude });
-      if (master) return master;
+      if (master) return withListingAdvisories(master);
     }
 
     // Not found directly on a master row: id may be one a finding used to be
@@ -1594,13 +1657,13 @@ export default async function vulnerabilitiesRoute(fastify: FastifyInstance) {
       where: { externalId: id },
       select: { masterVuln: { include: masterInclude } },
     });
-    if (viaAdvisory?.masterVuln) return viaAdvisory.masterVuln;
+    if (viaAdvisory?.masterVuln) return withListingAdvisories(viaAdvisory.masterVuln);
 
     const viaOsv = await prisma.oSVVulnerability.findFirst({
       where: { osvId: id },
       select: { masterVuln: { include: masterInclude } },
     });
-    if (viaOsv?.masterVuln) return viaOsv.masterVuln;
+    if (viaOsv?.masterVuln) return withListingAdvisories(viaOsv.masterVuln);
 
     return reply.status(404).send({ error: 'Vulnerability not found' });
   });

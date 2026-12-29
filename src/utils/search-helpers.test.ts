@@ -47,7 +47,11 @@ import {
   suggestVendorVariants,
   escapeLikePattern,
   type VulnerabilityResult,
-  distroFixedMasters,
+  distroFixedIds,
+  moduleStreamLabel,
+  versionHasStreamLabel,
+  inferModuleStream,
+  isOtherStreamFix,
   isBorrowedUnfixedStatement,
   rpmVersionLine,
 } from './search-helpers.js';
@@ -552,6 +556,21 @@ describe('matchesBorrowedModuleBuild', () => {
     // alone cannot be trusted here).
     const nodejs18 = row('1:18.14.2-2.module+el8.7.0+18445+9493b6ea', '18.0');
     expect(matchesBorrowedModuleBuild(nodejs18, '1:16.19.1-1.module_el8.7.0+3496+a59a3324')).toBe(false);
+  });
+
+  it('takes the same stream\'s fix of a later point release once the stream is known', () => {
+    const v = '0:8.1.14-1.module_el9.2.0+24+ca6bd7c2';
+    const later = row('0:8.1.27-1.module+el9.3.0+20765+05222b3b', '8.1');
+    expect(matchesBorrowedModuleBuild(later, v)).toBe(false); // the stream is not known: as before
+    expect(matchesBorrowedModuleBuild(later, v, false, '8.1')).toBe(true);
+    expect(matchesBorrowedModuleBuild(later, '0:8.1.27-1.module_el9.3.0+60+aaaaaaaa', false, '8.1')).toBe(false); // reached
+    // Another stream of the same point release, without a floor of its own.
+    expect(matchesBorrowedModuleBuild(row('0:8.2.13-1.module+el9.2.0+1+aaaaaaaa'), v, false, '8.1')).toBe(false);
+    // An extended-support fix of an earlier point release, compared by number and not as text.
+    expect(matchesBorrowedModuleBuild(row('0:8.1.32-1.module+el9.2.0.z+1+aaaaaaaa'), '0:8.1.30-1.module_el9.4.0+1+aaaaaaaa', false, '8.1')).toBe(false);
+    expect(matchesBorrowedModuleBuild(row('0:8.1.32-1.module+el8.10.0+1+aaaaaaaa'), '0:8.1.30-1.module_el8.9.0+1+aaaaaaaa', false, '8.1')).toBe(true);
+    // A fix that is no module build stays out.
+    expect(matchesBorrowedModuleBuild(row('0:8.1.32-1.el9'), v, false, '8.1')).toBe(false);
   });
 
   it('matches an unconditional "confirmed unfixed" row regardless of stream', () => {
@@ -1298,19 +1317,95 @@ describe('rpmVersionLine', () => {
   });
 });
 
-describe('distroFixedMasters', () => {
-  const row = (master: string, fixedVersion: string | null) => ({ fixedVersion, vulnerability: { masterVulnId: master } });
+describe('distroFixedIds', () => {
+  const row = (master: string, fixedVersion: string | null) => ({ fixedVersion, vulnerability: { masterVulnId: master, cveIds: [] as string[], summary: null as string | null } });
   it('takes the records whose fix the build has reached', () => {
-    const fixed = distroFixedMasters([row('k', '4.18.0-553.184.2.el8_10'), row('later', '4.18.0-553.200.1.el8_10'), row('none', null)], '4.18.0-553.190.1.el8_10', false);
+    const fixed = distroFixedIds([row('k', '4.18.0-553.184.2.el8_10'), row('later', '4.18.0-553.200.1.el8_10'), row('none', null)], '4.18.0-553.190.1.el8_10', false);
     expect([...fixed]).toEqual(['k']);
   });
   it('takes a module build\'s fix only from its own upstream line', () => {
     const v = '0:8.2.30-1.module_el8.10.0+4100+aaaaaaaa';
-    expect([...distroFixedMasters([row('php80', '0:8.0.30-1.module_el8.8.0+3640+bc2a9ef3')], v, true)]).toEqual([]);
-    expect([...distroFixedMasters([row('php82', '0:8.2.13-1.module_el8.10.0+3900+bbbbbbbb')], v, true)]).toEqual(['php82']);
+    expect([...distroFixedIds([row('php80', '0:8.0.30-1.module_el8.8.0+3640+bc2a9ef3')], v, true)]).toEqual([]);
+    expect([...distroFixedIds([row('php82', '0:8.2.13-1.module_el8.10.0+3900+bbbbbbbb')], v, true)]).toEqual(['php82']);
   });
   it('does not take a module stream\'s fix for a build outside any module', () => {
-    expect([...distroFixedMasters([row('m', '0:1.0-1.module_el8.10.0+1+aaaaaaaa')], '0:1.5-1.el8', false)]).toEqual([]);
+    expect([...distroFixedIds([row('m', '0:1.0-1.module_el8.10.0+1+aaaaaaaa')], '0:1.5-1.el8', false)]).toEqual([]);
+  });
+});
+
+describe('module streams of AlmaLinux / Rocky Linux', () => {
+  const fix = (stream: string | null, version: string) =>
+    ({ fixedVersion: `0:${version}-1.module_el9.2.0+1+aaaaaaaa`, vulnerability: { summary: stream && `Important: ${stream} security update` } });
+  const build = (version: string) => `0:${version}-1.module_el9.2.0+9+bbbbbbbb`;
+
+  it('reads the stream from an advisory\'s summary', () => {
+    expect(moduleStreamLabel('Important: postgresql:15 security update')).toBe('15');
+    expect(moduleStreamLabel('Moderate: container-tools:rhel8 security, bug fix, and enhancement update')).toBe('rhel8');
+    expect(moduleStreamLabel('Important: php:8.1 and php:8.2 security update')).toBeNull(); // several
+    for (const none of [null, undefined, '', 'Important: kernel security update', ':', 'a:', ':b', 'Important:']) {
+      expect(moduleStreamLabel(none)).toBeNull();
+    }
+  });
+
+  it('is not slowed down or misled by a malformed summary', () => {
+    const started = Date.now();
+    expect(moduleStreamLabel('a'.repeat(200_000))).toBeNull();
+    expect(moduleStreamLabel('a:'.repeat(100_000))).toBeNull();
+    expect(Date.now() - started).toBeLessThan(1000);
+    // A label is compared as text, never as a pattern.
+    expect(versionHasStreamLabel(build('8.1.2'), '.*')).toBe(false);
+    expect(versionHasStreamLabel(build('8.1.2'), '')).toBe(false);
+  });
+
+  it('compares a label by whole version parts', () => {
+    expect(versionHasStreamLabel(build('8.1.27'), '8.1')).toBe(true);
+    expect(versionHasStreamLabel('1:20.11.1-1.module_el9.2.0+1+aaaaaaaa', '20')).toBe(true);
+    expect(versionHasStreamLabel(build('8.10.1'), '8.1')).toBe(false);
+    expect(versionHasStreamLabel(build('4.9.4'), 'rhel8')).toBe(false);
+  });
+
+  it('tells the installed stream where versions and streams correspond', () => {
+    const php = [fix('php:8.1', '8.1.27'), fix('php:8.2', '8.2.13'), fix(null, '8.0.30')];
+    expect(inferModuleStream(php, build('8.1.14'))).toEqual({ label: '8.1' });
+    expect(inferModuleStream(php, build('8.3.1'))).toEqual({ label: null }); // of none of them
+    // The same version line under two module names is one label.
+    expect(inferModuleStream([fix('mariadb:10.3', '10.3.39'), fix('mariadb-devel:10.3', '10.3.39')], build('10.3.32'))).toEqual({ label: '10.3' });
+  });
+
+  it('reads npm\'s stream from the nodejs version in its release', () => {
+    const npm = (stream: string, evr: string) => ({ fixedVersion: evr, vulnerability: { summary: `Important: ${stream} security update` } });
+    const fixes = [
+      npm('nodejs:18', '1:10.2.4-1.18.19.1.1.module_el9.3.0+59+28b95644'),
+      npm('nodejs:20', '1:10.2.4-1.20.11.1.1.module_el9.3.0+88+29afeaa2'),
+      npm('nodejs:10', '1:6.14.10-1.10.23.1.1.module_el8.3.0+1+aaaaaaaa'),
+    ];
+    expect(inferModuleStream(fixes, '1:10.1.0-1.18.18.2.1.module_el9.2.0+1+bbbbbbbb')).toEqual({ label: '18' });
+    expect(inferModuleStream(fixes, '1:10.1.0-1.20.8.1.1.module_el9.2.0+1+bbbbbbbb')).toEqual({ label: '20' }); // npm 10 is not nodejs:10
+  });
+
+  it('does not guess where they do not, or nothing names a stream', () => {
+    expect(inferModuleStream([fix('a:18', '9.8.1'), fix('a:20', '10.2.4')], build('9.5.0'))).toBeNull();
+    expect(inferModuleStream([fix('php:8.1', '8.1.27'), fix('php:8.2', '1.21.0')], build('8.1.14'))).toBeNull(); // one exception is enough
+    expect(inferModuleStream([fix('container-tools:rhel8', '4.9.4')], build('4.9.4'))).toBeNull();
+    expect(inferModuleStream([fix('x:8', '8.1.2'), fix('x:8.1', '8.1.3')], build('8.1.1'))).toBeNull(); // two fit
+    expect(inferModuleStream([fix(null, '8.1.27')], build('8.1.14'))).toBeNull();
+    expect(inferModuleStream([], build('8.1.14'))).toBeNull();
+  });
+
+  it('leaves out other streams\' fixes, never one whose stream is not named', () => {
+    expect(isOtherStreamFix(fix('postgresql:16', '16.1'), { label: '15' })).toBe(true);
+    expect(isOtherStreamFix(fix('postgresql:15', '15.5'), { label: '15' })).toBe(false);
+    expect(isOtherStreamFix(fix('postgresql:16', '16.1'), { label: null })).toBe(true);
+    expect(isOtherStreamFix(fix(null, '16.1'), { label: '15' })).toBe(false);
+    expect(isOtherStreamFix({ fixedVersion: '0:16.1-1.el9', vulnerability: { summary: 'Important: postgresql:16 security update' } }, { label: '15' })).toBe(false);
+  });
+
+  it('calls every CVE of a reached advisory fixed, by stream when it is known', () => {
+    const nodejs = { fixedVersion: '1:20.11.1-1.module_el9.3.0+1+aaaaaaaa', vulnerability: { masterVulnId: 'm1', cveIds: ['CVE-2024-1001', 'CVE-2024-1002'], summary: 'Important: nodejs:20 security update' } };
+    const v = '1:20.19.2-1.module_el9.6.0+1+bbbbbbbb';
+    expect([...distroFixedIds([nodejs], v, true, { label: '20' })]).toEqual(['m1', 'CVE-2024-1001', 'CVE-2024-1002']);
+    expect([...distroFixedIds([nodejs], v, true)]).toEqual([]); // not known: the version line, as before
+    expect([...distroFixedIds([nodejs], '1:22.1.0-1.module_el9.6.0+1+bbbbbbbb', true, { label: '22' })]).toEqual([]);
   });
 });
 
