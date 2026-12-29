@@ -1,4 +1,4 @@
-import axios, { isAxiosError } from 'axios';
+import { SecretRequestError, secretRequest } from '../utils/secret-request.js';
 import type { AdvisoryFetcher, NormalizedAdvisory } from './advisory-fetcher.js';
 import { encodeAdvisoryVersion } from '../utils/advisory-version.js';
 import { WORDPRESS_VENDOR, wordpressProductName } from '../utils/wordpress.js';
@@ -165,10 +165,10 @@ export function normalizeWordfenceFeed(feed: Record<string, WordfenceRecord>): {
   return { advisories, skippedRanges, skippedRecords };
 }
 
-/** What a failed request says, without the request itself (whose headers hold the key). */
+/** What a failed request says. */
 function describeFailure(err: unknown): string {
-  if (isAxiosError(err)) {
-    const status = err.response?.status;
+  if (err instanceof SecretRequestError) {
+    const { status } = err;
     if (status === 401 || status === 403) return `the feed refused the API key (HTTP ${status}): check WORDFENCE_API_KEY`;
     if (status === 429) return 'the feed is rate limiting this key (HTTP 429): try again later';
     return status ? `HTTP ${status}` : (err.code ?? err.message);
@@ -193,18 +193,18 @@ export class WordfenceFetcher implements AdvisoryFetcher {
     let failure = '';
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
-        const { data } = await axios.get<Record<string, WordfenceRecord>>(WORDFENCE_FEED_URL, {
+        feed = await secretRequest<Record<string, WordfenceRecord>>({
+          url: WORDFENCE_FEED_URL,
           timeout: 300_000,
           headers: { Authorization: `Bearer ${key}`, 'User-Agent': 'heretix-api/1.0' },
           responseType: 'json',
           maxContentLength: Infinity,
           maxBodyLength: Infinity,
         });
-        feed = data;
         break;
       } catch (err) {
         failure = describeFailure(err);
-        const status = isAxiosError(err) ? err.response?.status : undefined;
+        const status = err instanceof SecretRequestError ? err.status : undefined;
         // A refused key does not get better by asking again.
         if (status === 401 || status === 403 || attempt === 3) break;
         const wait = 10_000 * attempt;

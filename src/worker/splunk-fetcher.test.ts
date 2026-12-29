@@ -30,6 +30,11 @@ describe('parseAffectedVersion', () => {
 });
 
 describe('buildAffectedProducts', () => {
+  it('decodes an entity once: text that shows one stays text', () => {
+    const [row] = buildAffectedProducts({ 'Affected Product': 'A &amp; B &amp;lt;x&amp;gt; &lt;y&gt;', 'Fixed Versions': '9.1.5', 'Affected Versions': '9.1.0 to 9.1.4' });
+    expect(row.product).toBe('A & B &lt;x&gt; <y>');
+  });
+
   it('builds a range entry with versionFixed set', () => {
     const cells = {
       'Affected Product': 'Splunk Enterprise 9.1',

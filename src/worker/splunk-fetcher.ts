@@ -14,11 +14,12 @@ const ARCHIVE_URL = 'https://advisory.splunk.com/advisories';
 function decodeEntities(s: string): string {
   return s
     .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#8220;|&#8221;|&ldquo;|&rdquo;/g, '"')
+    // Last: decoded first, "&amp;lt;" (the text "&lt;") would be decoded twice, into "<".
+    .replace(/&amp;/g, '&')
     .trim();
 }
 

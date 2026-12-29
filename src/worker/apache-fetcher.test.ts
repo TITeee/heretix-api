@@ -117,6 +117,11 @@ describe('parseAdvisoryBlock', () => {
     return findAdvisoryBlocks(html)[0];
   }
 
+  it('decodes an entity once: text that shows one stays text', () => {
+    const advisory = parseAdvisoryBlock(makeBlock('2.4.49', ' &amp;lt;Files&amp;gt; &lt;x&gt; &amp;amp;'), []);
+    expect(advisory?.description).toBe('desc &lt;Files&gt; <x> &amp;');
+  });
+
   it('infers a precise range for a single known-affected version, using the nearest preceding heading as the fix version', () => {
     const b = makeBlock('2.4.49');
     const advisory = parseAdvisoryBlock({ ...b, index: 1000 }, [

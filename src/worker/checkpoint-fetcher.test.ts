@@ -26,6 +26,10 @@ describe('parseCheckpointDetail', () => {
     });
   });
 
+  it('decodes an entity once: text that shows one stays text', () => {
+    expect(parseCheckpointDetail('<h2>Solution</h2><p>set &amp;lt;name&amp;gt; &lt;x&gt; &amp;amp;</p>').solution).toBe('set &lt;name&gt; <x> &amp;');
+  });
+
   it('returns no workaround for an article without a Mitigation section', () => {
     expect(parseCheckpointDetail(skPage({ symptoms: ['<p>Description</p>'], solution: '<p>Install the hotfix.</p>' })))
       .toEqual({ solution: 'Install the hotfix.', workaround: undefined });

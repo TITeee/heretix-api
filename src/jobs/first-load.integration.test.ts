@@ -92,11 +92,11 @@ describe('runNvdFullLoad', () => {
 
   it('starts at 0 in its own row, and keeps the row\'s mode', async () => {
     const row = await prisma.collectionJob.create({ data: { source: 'nvd', status: 'running', startedAt: new Date(), metadata: { mode: 'full' } } });
-    const get = vi.spyOn(axios, 'get').mockResolvedValue(page(0));
+    const request = vi.spyOn(axios, 'request').mockResolvedValue(page(0));
 
     await runNvdFullLoad(row.id);
 
-    expect(get).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ params: expect.objectContaining({ startIndex: 0 }) }));
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ startIndex: 0 }) }));
     expect(await prisma.collectionJob.count({ where: { source: 'nvd' } })).toBe(1);
     expect((await prisma.collectionJob.findUniqueOrThrow({ where: { id: row.id } })).status).toBe('completed');
   });
@@ -107,11 +107,11 @@ describe('runNvdFullLoad', () => {
       data: { source: 'nvd', status: 'failed', startedAt: began, metadata: { mode: 'full', lastStartIndex: 6000, totalResults: 8000 }, totalInserted: 5, totalUpdated: 1 },
     });
     const row = await prisma.collectionJob.create({ data: { source: 'nvd', status: 'running', startedAt: new Date(), metadata: { mode: 'full' } } });
-    const get = vi.spyOn(axios, 'get').mockResolvedValue(page(6000));
+    const request = vi.spyOn(axios, 'request').mockResolvedValue(page(6000));
 
     const result = await runNvdFullLoad(row.id);
 
-    expect(get).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ params: expect.objectContaining({ startIndex: 6000 }) }));
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ startIndex: 6000 }) }));
     expect(result).toMatchObject({ inserted: 5, updated: 1 });
     // The records before 6000 were read by the first download: the next delta starts before that one began.
     expect((await getDeltaCursor('nvd', 60_000)).getTime()).toBe(began.getTime() - 24 * 60 * 60 * 1000);
@@ -123,10 +123,10 @@ describe('runNvdFullLoad', () => {
     });
     await prisma.collectionJob.create({ data: { source: 'nvd', status: 'completed', startedAt: new Date(Date.now() - 2_000), completedAt: new Date(Date.now() - 1_000) } });
     const row = await prisma.collectionJob.create({ data: { source: 'nvd', status: 'running', startedAt: new Date(), metadata: { mode: 'full' } } });
-    const get = vi.spyOn(axios, 'get').mockResolvedValue(page(0));
+    const request = vi.spyOn(axios, 'request').mockResolvedValue(page(0));
 
     await runNvdFullLoad(row.id);
 
-    expect(get).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ params: expect.objectContaining({ startIndex: 0 }) }));
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ startIndex: 0 }) }));
   });
 });
