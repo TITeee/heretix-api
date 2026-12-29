@@ -119,6 +119,35 @@ describe('GET /api/v1/vulnerabilities/search', () => {
     for (const r of results) expect(r.vulnerabilities).toHaveLength(1);
   });
 
+  it('finds the records of a NuGet package under every casing of its name', async () => {
+    const seed = async (osvId: string, ecosystem: string, name: string) => {
+      const master = await prisma.vulnerability.create({ data: { osvId } });
+      const osv = await prisma.oSVVulnerability.create({ data: { osvId, source: 'osv', rawData: {}, masterVulnId: master.id } });
+      await prisma.oSVAffectedPackage.create({
+        data: {
+          vulnerabilityId: osv.id, ecosystem, packageName: name, introducedVersion: '0', fixedVersion: '3.5.0',
+          introducedInt: 0n, fixedInt: normalizeVersion('3.5.0'),
+        },
+      });
+    };
+    await seed('GHSA-nuget-0001', 'NuGet', 'jQuery');
+    await seed('GHSA-nuget-0002', 'NuGet', 'jquery');
+    await seed('GHSA-nuget-0003', 'npm', 'jquery');
+    await seed('GHSA-nuget-0004', 'NuGet', 'jquery_ui');
+
+    const ids = async (query: string) =>
+      (await search(app, query)).body.results.map((r: { externalId: string }) => r.externalId).sort();
+    for (const name of ['jQuery', 'jquery', 'JQUERY']) {
+      expect(await ids(`package=${name}&version=3.4.1&ecosystem=NuGet`)).toEqual(['GHSA-nuget-0001', 'GHSA-nuget-0002']);
+    }
+    expect(await ids('package=jquery&version=3.5.0&ecosystem=NuGet')).toEqual([]);
+    expect(await ids('package=jQuery&version=3.4.1&ecosystem=npm')).toEqual([]);
+    // The name is compared as it is, not as a pattern or as SQL.
+    for (const name of ['jquery%', 'jquery-ui', "jquery' OR '1'='1"]) {
+      expect(await ids(`package=${encodeURIComponent(name)}&version=3.4.1&ecosystem=NuGet`)).toEqual([]);
+    }
+  });
+
   it('returns the KEV date and CISA\'s SSVC answers in every kind of search, null where there are none', async () => {
     const seed = async (cveId: string, data: object) => {
       const master = await prisma.vulnerability.create({ data: { cveId, ...data } });

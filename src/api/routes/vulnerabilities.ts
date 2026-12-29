@@ -202,6 +202,18 @@ async function resolveDebianSourceName(ecosystem: string, packageName: string): 
   return row?.sourceName ?? null;
 }
 
+/**
+ * Every spelling of a NuGet package's name in the OSV records. NuGet ids are case-insensitive,
+ * and the records themselves write one package in several ways ("jQuery" and "jquery"), so the
+ * records of one spelling alone are not all there are. Served by the lower("packageName") index.
+ */
+async function nugetNameSpellings(packageName: string): Promise<string[]> {
+  const rows = await prisma.$queryRaw<{ name: string }[]>`
+    SELECT DISTINCT "packageName" AS name FROM "OSVAffectedPackage"
+    WHERE lower("packageName") = lower(${packageName}) AND ecosystem = 'NuGet'`;
+  return rows.map((r) => r.name);
+}
+
 /** The source package of an installed package, when the client knows it (see sourceFields). */
 export type SourcePackageRef = { name?: string; version?: string };
 
@@ -243,7 +255,8 @@ async function searchOSV(
   // A client that names the source has said which records apply, so the binary's own name is
   // left out then: it can belong to an unrelated source (the meta package linux-aws is built
   // from linux-meta-aws-7.0, while linux-aws is the 6.8-series kernel source).
-  const names = [...new Set([sourceName ? null : packageName, debianSourceName, sourceName].filter((n): n is string => !!n))];
+  const spellings = ecosystem === 'NuGet' ? await nugetNameSpellings(packageName) : [];
+  const names = [...new Set([sourceName ? null : packageName, debianSourceName, sourceName, ...spellings].filter((n): n is string => !!n))];
   const packageNameFilter = names.length > 1 ? { in: names } : names[0];
 
   const ecosystemFilter = ecosystem
