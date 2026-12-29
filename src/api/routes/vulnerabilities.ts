@@ -1036,9 +1036,8 @@ async function searchAllByCPE(vendor: string, product: string, version: string |
 // searchVulnerabilities() computes its full (pre-pagination) result set from
 // scratch on every call, but a single logical search is often paginated
 // through many requests in quick succession (a client walking every page, or
-// this repo's own accuracy-validation scripts, which page through up to 20
-// times per (package, version) point specifically for products with a large
-// result set -- see src/scripts/lib/osv-distro-sweep.ts's MAX_PAGES comment).
+// this repo's own accuracy-validation scripts, for the products with more
+// results than a batch returns -- see src/scripts/lib/sweep-client.ts).
 // Cache the computed array per (package, version, ecosystem) briefly so only
 // the first page of a pagination run pays the full query cost; later pages
 // just slice the cached array. TTL is short since this exists purely to

@@ -31,7 +31,7 @@ const ALLOWED: Record<string, Record<string, string>> = {
     'worker/cisco-fetcher.ts': 'the CSAF files are public; the token goes through secretRequest',
     'worker/zabbix-fetcher.ts': 'the search-only key zabbix.com gives every visitor\'s browser',
     'scripts/validate-*': CHECKS_OWN_API,
-    'scripts/lib/osv-distro-sweep.ts': CHECKS_OWN_API,
+    'scripts/lib/sweep-client.ts': CHECKS_OWN_API,
   },
 };
 

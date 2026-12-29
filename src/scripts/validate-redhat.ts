@@ -36,14 +36,12 @@
  *   pnpm validate:redhat rsync 3.2.4           # single (package, version) check
  */
 import 'dotenv/config';
-import axios from 'axios';
 import { RedHatFetcher } from '../worker/redhat-fetcher.js';
 import {
   bumpRpmVersion, aggregateSweep, printSweepReport, filterBySource, diffSets,
-  mapWithConcurrency, indexByProduct, expectedCVEsRpm, queryAllPages, dedupeSiblingProducts, type RpmFixEntry,
+  mapWithConcurrency, indexByProduct, expectedCVEsRpm, dedupeSiblingProducts, skippedEntry, type RpmFixEntry,
 } from './lib/accuracy-sweep.js';
-
-const PAGE_SIZE = 500; // API-enforced max (see zod schema in vulnerabilities.ts)
+import { chunk, requestErrorText, searchBatch, sweepApi, SWEEP_BATCHES, type SweepResult } from './lib/sweep-client.js';
 
 const TARGET_SOURCE = 'red-hat';
 // AdvisoryAffectedProduct.vendor is keyed per OS major ("red-hat-8", "red-hat-9"),
@@ -55,32 +53,11 @@ const TARGET_SOURCE = 'red-hat';
 // would see it (same fix already applied to validate-nodejs.ts).
 const ECOSYSTEMS = ['Red Hat:8', 'Red Hat:9'];
 
-interface ApiVulnerability {
-  externalId: string;
-  sources: string[];
-}
-
-async function queryLocalAPI(baseUrl: string, product: string, version: string): Promise<ApiVulnerability[]> {
-  const headers: Record<string, string> = {};
-  if (process.env.API_KEY) headers['x-api-key'] = process.env.API_KEY;
-
-  const perEcosystem = await Promise.all(ECOSYSTEMS.map(ecosystem =>
-    queryAllPages(async (offset) => {
-      const url = `${baseUrl}/api/v1/vulnerabilities/search?package=${encodeURIComponent(product)}&version=${encodeURIComponent(version)}&ecosystem=${encodeURIComponent(ecosystem)}&limit=${PAGE_SIZE}&offset=${offset}`;
-      try {
-        const res = await axios.get<{ results: ApiVulnerability[] }>(url, { timeout: 30000, headers });
-        return res.data.results ?? [];
-      } catch (err: unknown) {
-        if (axios.isAxiosError(err) && err.code === 'ECONNREFUSED') {
-          console.error(`ERROR: Could not reach local API at ${baseUrl}`);
-          console.error('       Is the server running? (pnpm dev)');
-          process.exit(1);
-        }
-        throw err;
-      }
-    }, PAGE_SIZE),
-  ));
-  return perEcosystem.flat();
+/** What the API returns for each (product, version), on both majors together. */
+async function queryLocalAPI(baseUrl: string, points: { product: string; version: string }[]): Promise<SweepResult[][]> {
+  const queries = points.flatMap(p => ECOSYSTEMS.map(ecosystem => ({ package: p.product, version: p.version, ecosystem })));
+  const results = await searchBatch(sweepApi(baseUrl), queries);
+  return points.map((_, i) => results.slice(i * ECOSYSTEMS.length, (i + 1) * ECOSYSTEMS.length).flat());
 }
 
 // ─── Boundary-Value Sweep ──────────────────────────────────────────────────────
@@ -114,32 +91,39 @@ function collectBoundaryPoints(index: Map<string, RpmFixEntry[]>): Map<string, B
   return points;
 }
 
-const CONCURRENCY = 20; // matches the API's own pg pool size (see src/db/client.ts)
+const POINTS_PER_BATCH = 10; // two queries each; a kernel has thousands of results
 
 async function runSweep(baseUrl: string, index: Map<string, RpmFixEntry[]>, advisoryCount: number): Promise<void> {
   const points = [...collectBoundaryPoints(index).values()];
-  console.log(`Sweeping ${points.length} (package, version) boundary points derived from ${advisoryCount} advisories (concurrency=${CONCURRENCY})...`);
+  console.log(`Sweeping ${points.length} (package, version) boundary points derived from ${advisoryCount} advisories...`);
 
   let done = 0;
-  const entries = await mapWithConcurrency(points, CONCURRENCY, async ({ product, version, reasons }) => {
-    const expected = expectedCVEsRpm(product, version, index);
-    const allResults = await queryLocalAPI(baseUrl, product, version);
-    const actual = filterBySource(allResults, TARGET_SOURCE);
-    const { tp, fp, fn } = diffSets(expected, actual);
+  const chunks = await mapWithConcurrency(chunk(points, POINTS_PER_BATCH), SWEEP_BATCHES, async (part) => {
+    let answers: SweepResult[][];
+    try {
+      answers = await queryLocalAPI(baseUrl, part);
+    } catch (err: unknown) {
+      done += part.length;
+      return part.map(p => skippedEntry(`${p.product}@${p.version}`, p.reasons, requestErrorText(err)));
+    }
+    const before = done;
+    done += part.length;
+    if (Math.floor(done / 2000) > Math.floor(before / 2000)) console.log(`  ...${done}/${points.length}`);
 
-    done++;
-    if (done % 2000 === 0) console.log(`  ...${done}/${points.length}`);
-
-    return {
-      version: `${product}@${version}`,
-      reasons,
-      tp: tp.length,
-      fp: fp.length,
-      fn: fn.length,
-      fpDetail: fp,
-      fnDetail: fn,
-    };
+    return part.map(({ product, version, reasons }, i) => {
+      const { tp, fp, fn } = diffSets(expectedCVEsRpm(product, version, index), filterBySource(answers[i], TARGET_SOURCE));
+      return {
+        version: `${product}@${version}`,
+        reasons,
+        tp: tp.length,
+        fp: fp.length,
+        fn: fn.length,
+        fpDetail: fp,
+        fnDetail: fn,
+      };
+    });
   });
+  const entries = chunks.flat();
 
   printSweepReport(
     'Red Hat (RHEL 8+9)',
@@ -191,7 +175,7 @@ async function main() {
   const expected = expectedCVEsRpm(product, version, index);
   console.log(`Ground truth for ${product} ${version}: ${expected.size} CVEs should match`);
 
-  const allResults = await queryLocalAPI(baseUrl, product, version);
+  const [allResults] = await queryLocalAPI(baseUrl, [{ product, version }]);
   const actual = filterBySource(allResults, TARGET_SOURCE);
   const { tp, fp, fn } = diffSets(expected, actual);
 
