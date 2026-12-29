@@ -81,6 +81,9 @@ model OSVVulnerability {
   osvId         String   @unique
   cveId         String?                   // CVE ID extracted from aliases (for reference)
   aliases       Json?                     // All aliases, as an array
+  // Every CVE an AlmaLinux / Rocky Linux advisory lists (listedCveIds()). One advisory
+  // fixes many, and masterVulnId points at the first alone. Empty for other records.
+  cveIds        String[] @default([])
   source        String   @default("osv")
   ecosystem     String?
 
@@ -114,6 +117,7 @@ model OSVVulnerability {
 
   @@index([osvId])
   @@index([cveId])
+  @@index([cveIds], type: Gin)
   @@index([source, ecosystem])
   @@index([packageName])
   @@index([severity])

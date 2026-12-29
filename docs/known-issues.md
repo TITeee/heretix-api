@@ -64,6 +64,10 @@ Oracle's OVAL feed only lists CVEs that have a fix. Oracle publishes CSAF VEX, b
 
 AlmaLinux and Rocky Linux publish only fixed vulnerabilities. Unfixed ones are reported from Red Hat's data for the same RHEL major, as a best-effort proxy: a result found only this way carries `source: "red-hat"` or `"advisory-redhat-vex"`, never the distro's own source. Where a rebuild differs from RHEL, Red Hat's judgement may not hold for it (see [data-sources.md](data-sources.md#commands); `pnpm validate:almalinux-redhat` measures the agreement).
 
+### Module streams on AlmaLinux and Rocky Linux
+
+An installed RPM does not say which module stream it is from. heretix-api reads it from the version, which works for packages versioned like their stream (php, nodejs and its npm, postgresql, mariadb, nginx, ruby). For the others (podman, most perl modules) the fixes of every stream are compared, so a fix of a newer stream can be reported for a build of an older one.
+
 ### Unfixed CVEs on Alpine
 
 Alpine's data only lists fixed vulnerabilities, so unfixed ones are not reported.
