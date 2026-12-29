@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { indexByProduct, expectedCVEsRpm, dedupeSiblingProducts, type RpmFixEntry } from './accuracy-sweep.js';
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { indexByProduct, expectedCVEsRpm, dedupeSiblingProducts, aggregateSweep, printSweepReport, skippedEntry, type RpmFixEntry } from './accuracy-sweep.js';
 
 describe('expectedCVEsRpm', () => {
   it('does not expect a module-stream CVE to match a query below its versionStart', () => {
@@ -107,5 +107,34 @@ describe('dedupeSiblingProducts', () => {
 
     expect(deduped.size).toBe(1);
     expect(deduped.has('a-package')).toBe(true);
+  });
+});
+
+describe('a sweep with points that were not measured', () => {
+  const passed = { version: 'a@1', reasons: [], tp: 1, fp: 0, fn: 0, fpDetail: [], fnDetail: [] };
+  const report = (entries: Parameters<typeof aggregateSweep>[0]) => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: string) => { lines.push(line); });
+    printSweepReport('test', entries, aggregateSweep(entries));
+    return lines.join('\n');
+  };
+  afterEach(() => { vi.restoreAllMocks(); process.exitCode = undefined; });
+
+  it('counts them neither as passed nor as failed', () => {
+    expect(aggregateSweep([passed, skippedEntry('b@1', [], 'HTTP 503')])).toMatchObject({ totalVersions: 1, passCount: 1, failCount: 0, skippedCount: 1 });
+  });
+
+  it('says so, and does not call the sweep passed', () => {
+    const text = report([passed, skippedEntry('b@1', [], 'HTTP 503')]);
+    expect(text).toContain('NOT MEASURED (request failed): 1 of 2');
+    expect(text).toContain('b@1: HTTP 503');
+    expect(text).toContain('INCOMPLETE');
+    expect(text).not.toContain('All boundary cases PASSED');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('calls a complete one passed', () => {
+    expect(report([passed])).toContain('All boundary cases PASSED.');
+    expect(process.exitCode).toBeUndefined();
   });
 });

@@ -454,10 +454,18 @@ export interface SweepEntry {
   fn: number;
   fpDetail: string[]; // "CVE-..." over-detected at this version
   fnDetail: string[]; // "CVE-..." missed at this version
+  /** Why the version was not measured. It counts neither as passed nor as failed. */
+  skipped?: string;
+}
+
+/** The entry of a version the API gave no complete answer for. */
+export function skippedEntry(version: string, reasons: string[], why: string): SweepEntry {
+  return { version, reasons, tp: 0, fp: 0, fn: 0, fpDetail: [], fnDetail: [], skipped: why };
 }
 
 export interface SweepAggregate {
-  totalVersions: number;
+  totalVersions: number; // measured ones only
+  skippedCount: number;
   totalTP: number;
   totalFP: number;
   totalFN: number;
@@ -468,7 +476,8 @@ export interface SweepAggregate {
   failCount: number;
 }
 
-export function aggregateSweep(entries: SweepEntry[]): SweepAggregate {
+export function aggregateSweep(all: SweepEntry[]): SweepAggregate {
+  const entries = all.filter(e => e.skipped === undefined);
   let totalTP = 0, totalFP = 0, totalFN = 0, passCount = 0;
   for (const e of entries) {
     totalTP += e.tp;
@@ -482,6 +491,7 @@ export function aggregateSweep(entries: SweepEntry[]): SweepAggregate {
 
   return {
     totalVersions: entries.length,
+    skippedCount: all.length - entries.length,
     totalTP,
     totalFP,
     totalFN,
@@ -508,6 +518,12 @@ export function printSweepReport(
   console.log('');
   console.log(`Boundary versions tested: ${agg.totalVersions} (${boundaryDescription})`);
   console.log(`Per-version PASS (no FP/FN): ${agg.passCount}/${agg.totalVersions}`);
+  if (agg.skippedCount > 0) {
+    // The figures below say nothing about these, so the run is not a complete one.
+    process.exitCode = 1;
+    console.log(`NOT MEASURED (request failed): ${agg.skippedCount} of ${entries.length}`);
+    for (const e of entries.filter(e => e.skipped !== undefined).slice(0, 10)) console.log(`  ${e.version}: ${e.skipped}`);
+  }
   console.log('');
   console.log(`  True  Positives (TP): ${agg.totalTP}`);
   console.log(`  False Positives (FP): ${agg.totalFP}`);
@@ -530,7 +546,9 @@ export function printSweepReport(
     }
   } else {
     console.log('');
-    console.log('All boundary cases PASSED.');
+    console.log(agg.skippedCount > 0 || agg.totalVersions === 0
+      ? `No failure among the ${agg.totalVersions} measured, but the sweep is INCOMPLETE.`
+      : 'All boundary cases PASSED.');
   }
 
   console.log('====================================================');

@@ -23,13 +23,13 @@
  * complete local expected-set is disproportionate to what a spot check needs.
  */
 import 'dotenv/config';
-import axios from 'axios';
 import { prisma } from '../../db/client.js';
-import { bumpRpmVersion as bumpTrailingDigit, mapWithConcurrency, aggregateSweep, printSweepReport, queryAllPages, type SweepEntry } from './accuracy-sweep.js';
+import { compareDpkgVersions } from '../../utils/dpkg-version.js';
+import { bumpRpmVersion as bumpTrailingDigit, mapWithConcurrency, aggregateSweep, printSweepReport, skippedEntry, type SweepEntry } from './accuracy-sweep.js';
+import { chunk, requestErrorText, searchBatch, sweepApi, SWEEP_BATCHES } from './sweep-client.js';
 
 const SAMPLE_SIZE = 500;
-const CONCURRENCY = 20;
-const PAGE_SIZE = 500;
+const POINTS_PER_BATCH = 10; // a kernel has up to 20,000 results
 
 interface Point {
   ecosystem: string;
@@ -40,34 +40,15 @@ interface Point {
   reason: string;
 }
 
-interface ApiVulnerability {
-  externalId: string;
-}
-
-const MAX_PAGES = 20; // absolute ceiling (10,000 rows) for pathological packages like "linux"
-
-/**
- * Checks whether `targetId` appears anywhere in the search results for
- * (product, version, ecosystem), stopping as soon as it's found rather than
- * paginating through everything — this is a membership check, not a full-set
- * comparison, and some Debian/Ubuntu packages (e.g. "linux") return many
- * thousands of results that would otherwise make every point pay for full
- * pagination regardless of where (or whether) the target actually appears.
- */
-async function checkIdPresent(baseUrl: string, product: string, version: string, ecosystem: string, targetId: string): Promise<boolean> {
-  const headers: Record<string, string> = {};
-  if (process.env.API_KEY) headers['x-api-key'] = process.env.API_KEY;
-  const target = targetId.toUpperCase();
-  let pages = 0;
-
-  const results = await queryAllPages(async (offset) => {
-    if (++pages > MAX_PAGES) return []; // stop paginating; treat as exhausted
-    const url = `${baseUrl}/api/v1/vulnerabilities/search?package=${encodeURIComponent(product)}&version=${encodeURIComponent(version)}&ecosystem=${encodeURIComponent(ecosystem)}&limit=${PAGE_SIZE}&offset=${offset}`;
-    const res = await axios.get<{ results: ApiVulnerability[] }>(url, { timeout: 30000, headers });
-    return res.data.results ?? [];
-  }, PAGE_SIZE, (allSoFar) => allSoFar.some(r => r.externalId.toUpperCase() === target));
-
-  return results.some(r => r.externalId.toUpperCase() === target);
+/** Whether any record of this CVE and package still calls the version affected, by a later fix or none at all. */
+async function hasLaterFix(cveId: string, ecosystem: string, packageName: string, version: string): Promise<boolean> {
+  const rows = await prisma.oSVAffectedPackage.findMany({
+    where: { ecosystem, packageName, vulnerability: { cveId } },
+    select: { fixedVersion: true, lastAffectedVersion: true, affectedVersions: true },
+  });
+  return rows.some(r => r.affectedVersions.includes(version) ||
+    (r.fixedVersion ? compareDpkgVersions(version, r.fixedVersion) < 0
+      : r.lastAffectedVersion ? compareDpkgVersions(version, r.lastAffectedVersion) <= 0 : r.affectedVersions.length === 0));
 }
 
 async function sampleExactMatchPoints(ecosystemPrefix: string): Promise<Point[]> {
@@ -114,15 +95,20 @@ async function sampleRangeOnlyPoints(ecosystemPrefix: string): Promise<Point[]> 
     const id = row.vulnerability.cveId ?? row.vulnerability.osvId;
     if (!id) continue;
     const { ecosystem, packageName, fixedVersion, lastAffectedVersion } = row;
+    // Another record of the same CVE can name a later fix (Ubuntu's USN-4754-3 beside
+    // UBUNTU-CVE-2019-17514): the version is then rightly reported by that one.
+    const fixedLater = (version: string) => row.vulnerability.cveId
+      ? hasLaterFix(row.vulnerability.cveId, ecosystem, packageName, version)
+      : Promise.resolve(false);
 
     if (fixedVersion) {
-      points.push({ ecosystem, packageName, version: fixedVersion, id, expectAffected: false, reason: `${id}: fixed exact (expect NOT affected)` });
+      if (!await fixedLater(fixedVersion)) points.push({ ecosystem, packageName, version: fixedVersion, id, expectAffected: false, reason: `${id}: fixed exact (expect NOT affected)` });
       const before = bumpTrailingDigit(fixedVersion, -1);
       if (before) points.push({ ecosystem, packageName, version: before, id, expectAffected: true, reason: `${id}: fixed-1 (expect affected)` });
     } else if (lastAffectedVersion) {
       points.push({ ecosystem, packageName, version: lastAffectedVersion, id, expectAffected: true, reason: `${id}: lastAffected exact (expect affected)` });
       const after = bumpTrailingDigit(lastAffectedVersion, 1);
-      if (after) points.push({ ecosystem, packageName, version: after, id, expectAffected: false, reason: `${id}: lastAffected+1 (expect NOT affected)` });
+      if (after && !await fixedLater(after)) points.push({ ecosystem, packageName, version: after, id, expectAffected: false, reason: `${id}: lastAffected+1 (expect NOT affected)` });
     }
   }
   return points;
@@ -137,44 +123,37 @@ export async function runOsvDistroSweep(ecosystemPrefix: string, label: string):
     sampleRangeOnlyPoints(ecosystemPrefix),
   ]);
   const points = [...exactPoints, ...rangePoints];
-  console.log(`Sampled ${exactPoints.length} exact-match points and ${rangePoints.length} dpkg-range-fallback points (${points.length} total, concurrency=${CONCURRENCY})...`);
+  console.log(`Sampled ${exactPoints.length} exact-match points and ${rangePoints.length} dpkg-range-fallback points (${points.length} total)...`);
 
   let done = 0;
-  let errors = 0;
-  const entries: SweepEntry[] = await mapWithConcurrency(points, CONCURRENCY, async (pt) => {
-    done++;
-    if (done % 200 === 0) console.log(`  ...${done}/${points.length}`);
-
-    let found: boolean;
+  const parts = await mapWithConcurrency(chunk(points, POINTS_PER_BATCH), SWEEP_BATCHES, async (part): Promise<SweepEntry[]> => {
+    const nameOf = (pt: Point) => `${pt.packageName}@${pt.version} (${pt.ecosystem})`;
+    const before = done;
+    done += part.length;
+    if (Math.floor(done / 200) > Math.floor(before / 200)) console.log(`  ...${done}/${points.length}`);
+    let answers;
     try {
-      found = await checkIdPresent(baseUrl, pt.packageName, pt.version, pt.ecosystem, pt.id);
+      answers = await searchBatch(sweepApi(baseUrl), part.map(pt => ({ package: pt.packageName, version: pt.version, ecosystem: pt.ecosystem })));
     } catch (err: unknown) {
-      // One point's network hiccup shouldn't sink the whole sample — count and move on.
-      errors++;
-      const msg = axios.isAxiosError(err) ? (err.code ?? err.message) : String(err);
-      return {
-        version: `${pt.packageName}@${pt.version} (${pt.ecosystem})`,
-        reasons: [pt.reason, `SKIPPED due to request error: ${msg}`],
-        tp: 0, fp: 0, fn: 0, fpDetail: [], fnDetail: [],
-      };
+      // One failed request shouldn't sink the whole sample: these points are reported as not measured.
+      return part.map(pt => skippedEntry(nameOf(pt), [pt.reason], requestErrorText(err)));
     }
-
-    const tp = pt.expectAffected && found;
-    const fn = pt.expectAffected && !found;
-    const fp = !pt.expectAffected && found;
-
-    return {
-      version: `${pt.packageName}@${pt.version} (${pt.ecosystem})`,
-      reasons: [pt.reason],
-      tp: tp ? 1 : 0,
-      fp: fp ? 1 : 0,
-      fn: fn ? 1 : 0,
-      fpDetail: fp ? [pt.id] : [],
-      fnDetail: fn ? [pt.id] : [],
-    };
+    return part.map((pt, i) => {
+      const found = answers[i].some(r => r.externalId.toUpperCase() === pt.id.toUpperCase());
+      const fp = found && !pt.expectAffected;
+      const fn = !found && pt.expectAffected;
+      return {
+        version: nameOf(pt),
+        reasons: [pt.reason],
+        tp: found && pt.expectAffected ? 1 : 0,
+        fp: fp ? 1 : 0,
+        fn: fn ? 1 : 0,
+        fpDetail: fp ? [pt.id] : [],
+        fnDetail: fn ? [pt.id] : [],
+      };
+    });
   });
-
-  if (errors > 0) console.log(`(${errors} point(s) skipped due to request errors)`);
+  const entries = parts.flat();
 
   printSweepReport(
     label,
