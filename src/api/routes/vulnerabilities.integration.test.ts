@@ -85,6 +85,40 @@ describe('GET /api/v1/vulnerabilities/search', () => {
     expect(body.results[0].sources.sort()).toEqual(['fortinet', 'nvd', 'osv']);
   });
 
+  it('finds a PyPI package by any spelling of its name, and other ecosystems by the exact one', async () => {
+    const seed = async (osvId: string, ecosystem: string, name: string) => {
+      const master = await prisma.vulnerability.create({ data: { osvId } });
+      const osv = await prisma.oSVVulnerability.create({ data: { osvId, source: 'osv', rawData: {}, masterVulnId: master.id } });
+      await prisma.oSVAffectedPackage.create({
+        data: {
+          vulnerabilityId: osv.id, ecosystem, packageName: name, introducedVersion: '0', fixedVersion: '3.1.6',
+          introducedInt: 0n, fixedInt: normalizeVersion('3.1.6'),
+        },
+      });
+    };
+    await seed('GHSA-name-0001', 'PyPI', 'flask-sqlalchemy');
+    await seed('GHSA-name-0002', 'npm', 'flask-sqlalchemy');
+
+    const names = ['flask-sqlalchemy', 'Flask-SQLAlchemy', 'flask_sqlalchemy', 'Flask.SQLAlchemy'];
+    for (const name of names) {
+      const { body } = await search(app, `package=${name}&version=3.1.3&ecosystem=PyPI`);
+      expect(body.results.map((r: { externalId: string }) => r.externalId)).toEqual(['GHSA-name-0001']);
+    }
+    expect((await search(app, 'package=Flask-SQLAlchemy&version=3.1.6&ecosystem=PyPI')).body.results).toEqual([]);
+    expect((await search(app, 'package=Flask-SQLAlchemy&version=3.1.3&ecosystem=npm')).body.results).toEqual([]);
+
+    // A batch answers under the name it was asked for.
+    const batch = await app.inject({
+      method: 'POST',
+      url: '/api/v1/vulnerabilities/search/batch',
+      headers: { 'x-api-key': API_KEY },
+      payload: { packages: names.map((name) => ({ package: name, version: '3.1.3', ecosystem: 'PyPI' })) },
+    });
+    const { results } = batch.json();
+    expect(results.map((r: { package: string }) => r.package)).toEqual(names);
+    for (const r of results) expect(r.vulnerabilities).toHaveLength(1);
+  });
+
   it('returns the KEV date and CISA\'s SSVC answers in every kind of search, null where there are none', async () => {
     const seed = async (cveId: string, data: object) => {
       const master = await prisma.vulnerability.create({ data: { cveId, ...data } });

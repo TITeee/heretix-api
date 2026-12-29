@@ -36,7 +36,7 @@ GET /api/v1/vulnerabilities/search
 
 | Parameter | Required | Description |
 |---|---|---|
-| `package` | ✅ | Package or product name (e.g. `lodash`, `FortiOS`) |
+| `package` | ✅ | Package or product name (e.g. `lodash`, `FortiOS`). With `ecosystem=PyPI`, any spelling of the name matches (`Jinja2`, `typing_extensions`) |
 | `version` | | Version string (e.g. `4.17.20`, `7.4.3`). Omit to match the package/ecosystem alone: every result then has `approximateMatch: true` |
 | `ecosystem` | | Ecosystem or vendor (e.g. `npm`, `PyPI`, `Go`, `Ubuntu:22.04:LTS`, `Red Hat:9`). Case-sensitive. `composer` is accepted as an alias of `Packagist` |
 | `sourcePackage` | | Debian, Ubuntu, Alpine: the source package the installed package was built from (dpkg `Source:`, apk origin), e.g. `openssl` for `libssl3`. Searched alongside `package` |

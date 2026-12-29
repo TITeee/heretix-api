@@ -7,6 +7,7 @@ import {
   isDpkgStyleDistro,
   isLanguageEcosystem,
   normalizeEcosystem,
+  canonicalPackageName,
   rpmAdvisoryVendor,
   isRpmAdvisoryVendor,
   isBorrowedRedHatModuleBuild,
@@ -337,6 +338,26 @@ describe('isLanguageEcosystem', () => {
   it('rejects distro and unknown ecosystems', () => {
     expect(isLanguageEcosystem('Ubuntu:22.04')).toBe(false);
     expect(isLanguageEcosystem('unknown')).toBe(false);
+  });
+});
+
+describe('canonicalPackageName', () => {
+  it('writes a PyPI name the way OSV does (PEP 503)', () => {
+    for (const [name, expected] of [
+      ['Jinja2', 'jinja2'], ['PyYAML', 'pyyaml'], ['typing_extensions', 'typing-extensions'],
+      ['ruamel.yaml.clib', 'ruamel-yaml-clib'], ['Flask-AppBuilder', 'flask-appbuilder'],
+      ['a-_.b', 'a-b'], ['requests', 'requests'],
+    ]) expect(canonicalPackageName(name, 'PyPI')).toBe(expected);
+  });
+
+  it('leaves the names of every other ecosystem alone', () => {
+    for (const eco of ['npm', 'Go', 'Maven', 'NuGet', 'RubyGems', 'crates.io', 'Debian:12', 'Red Hat:9', undefined]) {
+      expect(canonicalPackageName('Some_Pkg.Name', eco)).toBe('Some_Pkg.Name');
+    }
+  });
+
+  it('handles a long run of separators', () => {
+    expect(canonicalPackageName(`a${'_'.repeat(100_000)}b`, 'PyPI')).toBe('a-b');
   });
 });
 

@@ -33,6 +33,7 @@ import {
   isProductEcosystem,
   cnaVersionWhere,
   normalizeEcosystem,
+  canonicalPackageName,
   rpmAdvisoryVendor,
   isBorrowedRedHatModuleBuild,
   matchesBorrowedModuleBuild,
@@ -1040,12 +1041,13 @@ async function searchVulnerabilities(
 
 /** searchVulnerabilities() before pagination: every match, severity-filtered. */
 async function searchAllVulnerabilities(
-  packageName: string,
+  queriedName: string,
   queriedVersion: string | undefined,
   ecosystem: string | undefined,
   severity?: string[],
   source: SourcePackageRef = {},
 ): Promise<VulnerabilityResult[]> {
+  const packageName = canonicalPackageName(queriedName, normalizeEcosystem(ecosystem));
   // Go's standard library is versioned "go1.24.6" by Go itself and some scanners, and
   // "1.24.6" by OSV.
   const version = queriedVersion && normalizeEcosystem(ecosystem) === 'Go'

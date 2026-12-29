@@ -607,6 +607,18 @@ export function normalizeEcosystem(eco: string | undefined): string | undefined 
   return ECOSYSTEM_ALIASES[eco.toLowerCase()] ?? eco;
 }
 
+/**
+ * The name a package is stored under in its ecosystem. PyPI treats "Flask_SQLAlchemy",
+ * "flask.sqlalchemy" and "flask-sqlalchemy" as one project, and OSV writes every PyPI name
+ * in the normalized form (PEP 503: lower case, each run of "-", "_" and "." as one "-").
+ * An installed package reports the name its author chose ("Jinja2", "PyYAML",
+ * "typing_extensions"), which an exact lookup would never find. Every other ecosystem's
+ * name is returned as it is.
+ */
+export function canonicalPackageName(packageName: string, ecosystem: string | undefined): string {
+  return ecosystem === 'PyPI' ? packageName.toLowerCase().replace(/[-_.]+/g, '-') : packageName;
+}
+
 // RPM-based distro ecosystems that have vendor advisory data, routed to the
 // exact rpmvercmp comparison (searchAdvisoryRpm) instead of the lossy BigInt
 // approximation used elsewhere (see AdvisoryAffectedProduct.versionEnd — this
