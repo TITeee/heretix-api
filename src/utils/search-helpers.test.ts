@@ -1,6 +1,9 @@
 import { compareRpmVersions } from './rpm-version.js';
 import { describe, it, expect } from 'vitest';
 import {
+  borrowedFixSourceRank,
+  borrowedModuleFix,
+  compareOwnModuleBuild,
   dedup,
   versionRangeWhere,
   isDistroEcosystem,
@@ -764,6 +767,20 @@ describe('matchesRpmStyleOsvVersion', () => {
     expect(matchesRpmStyleOsvVersion(row({ introducedVersion: '0', fixedVersion: '0.2.8-13.module_el8.6.0+3161+a07c0ea5' }), installed, true)).toBe(true);
   });
 
+  it('takes a build of the same version, release and module source as the fix, whatever its point release tag', () => {
+    // Real AlmaLinux 8.10: ALSA-2026:117816 names every package of the module, rebuilt or not.
+    const r = row({ introducedVersion: '0', fixedVersion: '20160104-7.module_el8.6.0+3221+ed912d05' });
+    expect(matchesRpmStyleOsvVersion(r, '20160104-7.module_el8.5.0+2812+ed912d05', true)).toBe(false);
+    // Another module source, an older release or an older version is still below it.
+    expect(matchesRpmStyleOsvVersion(r, '20160104-7.module_el8.5.0+2812+aaaaaaaa', true)).toBe(true);
+    expect(matchesRpmStyleOsvVersion(r, '20160104-6.module_el8.5.0+2812+ed912d05', true)).toBe(true);
+    expect(matchesRpmStyleOsvVersion(r, '20150104-7.module_el8.5.0+2812+ed912d05', true)).toBe(true);
+    // So is an earlier rebuild, the only part some fixes change.
+    expect(compareOwnModuleBuild('1.0-1.module_el8.10.0+4110+4a319788.5', '1.0-1.module_el8.10.0+4110+4a319788.6')).toBeLessThan(0);
+    expect(compareOwnModuleBuild('0:1.0-1.module_el8.5.0+1+4a319788', '1.0-1.module_el8.6.0+2+4a319788')).toBe(0);
+    expect(compareOwnModuleBuild('1:1.0-1.module_el8.5.0+1+4a319788', '2:1.0-1.module_el8.6.0+2+4a319788')).toBeLessThan(0);
+  });
+
   it('uses compareRpmVersions, not compareDpkgVersions — the two disagree on "~"', () => {
     // dpkg's verrevcmp special-cases "~" to sort before everything, so
     // "1.0~rc1" < "1.0" there; this codebase's rpmvercmp has no such special
@@ -1161,6 +1178,43 @@ describe('orderByEncoding with plainOnly', () => {
   it('cannot tell once either side has a suffix, so a build like 7.0.1-R1456 is not read as older', () => {
     expect(plain('7.0.1-R1456', '7.0.1')).toBeNull();
     expect(fixAboveInstalled('7.0.1-R1456', '7.0.1', plain)).toBe('7.0.1-R1456');
+  });
+});
+
+describe('the fix reported for an AlmaLinux or Rocky Linux module build', () => {
+  // Real AlmaLinux 8.10 (ALSA-2026:119882): the same podman release, numbered by each vendor.
+  const installed = '4:4.9.4-39.module_el8.10.0+4382+a1d09433';
+  const offered = '4:4.9.4-40.module_el8.10.0+4434+2cd220d6';
+  const own = makeResult({ sources: ['osv'], fixedVersion: '4:4.9.4-40.module_el8.10.0+4433+ea999944' });
+  const redHat = makeResult({ sources: ['red-hat'], fixedVersion: '4:4.9.4-40.module+el8.10.0+25615+6af25571' });
+
+  it("is the distribution's own, not Red Hat's, whichever came first", () => {
+    for (const items of [[own, redHat], [redHat, own]]) {
+      const fix = dedup(items, installed, compareRpmVersions, undefined, borrowedFixSourceRank)[0].fixedVersion!;
+      expect(fix).toBe(own.fixedVersion);
+      expect(compareRpmVersions(offered, fix)).toBeGreaterThanOrEqual(0);
+    }
+    // Elsewhere a vendor's advisory still comes before OSV.
+    expect(dedup([own, redHat], installed, compareRpmVersions)[0].fixedVersion).toBe(redHat.fixedVersion);
+  });
+
+  it("carries no Red Hat build number when only Red Hat names one, so the distribution's build reaches it", () => {
+    const fix = borrowedModuleFix(redHat.fixedVersion!, installed, true);
+    expect(fix).toBe('4:4.9.4-40.module+el8.10.0');
+    expect(compareRpmVersions(offered, fix)).toBeGreaterThan(0);
+    expect(compareRpmVersions('4:4.9.4-40.module+el8.10.0+1100+aaaaaaaa', fix)).toBeGreaterThan(0);
+    expect(compareRpmVersions(installed, fix)).toBeLessThan(0);
+  });
+
+  it('keeps a rebuild number only when nothing else tells the fix from the installed build', () => {
+    // Real AlmaLinux 8.10 httpd: .15 is the only part of the fix that differs from the installed .13.
+    const rebuilt = '0:2.4.37-65.module+el8.10.0+25622+223086c1.15';
+    expect(borrowedModuleFix(rebuilt, '0:2.4.37-65.module_el8.10.0+4332+2bef2e0d.13', true)).toBe(rebuilt);
+    expect(borrowedModuleFix(rebuilt, '0:2.4.37-64.module_el8.10.0+3761+75f8c656', true)).toBe('0:2.4.37-65.module+el8.10.0');
+    // Rocky Linux counts its own rebuilds, so Red Hat's is never kept.
+    expect(borrowedModuleFix(rebuilt, '0:2.4.37-64.module+el8.10.0+1761+75f8c656')).toBe('0:2.4.37-65.module+el8.10.0');
+    // A plain build has no such number.
+    expect(borrowedModuleFix('0:2.34-290.el9_9', '0:2.34-280.el9_9', true)).toBe('0:2.34-290.el9_9');
   });
 });
 

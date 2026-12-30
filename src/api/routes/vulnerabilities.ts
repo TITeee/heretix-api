@@ -37,7 +37,10 @@ import {
   rpmAdvisoryVendor,
   isBorrowedRedHatModuleBuild,
   matchesBorrowedModuleBuild,
+  borrowedFixSourceRank,
+  borrowedModuleFix,
   compareBorrowedModuleBuild,
+  compareOwnModuleBuild,
   keepsRedHatRebuild,
   matchesDpkgStyleVersion,
   matchesRpmStyleOsvVersion,
@@ -361,7 +364,7 @@ async function searchOSV(
             rows.filter(r => matchesRpmStyleOsvVersion(r, version!, moduleAware)),
             rows,
             version!,
-            moduleAware ? (a, b) => compareBorrowedModuleBuild(a, b, true) : compareRpmVersions,
+            moduleAware ? compareOwnModuleBuild : compareRpmVersions,
           );
         })()
       : useGoRange
@@ -876,10 +879,10 @@ function rpmRowToResult(
   approximate: boolean,
   version: string | undefined,
   // compareBorrowedModuleBuild for a borrowed AlmaLinux/Rocky module-build
-  // query (see matchesBorrowedModuleBuild()'s comment): the displayed
-  // fixedVersion stays Red Hat's own verbatim string either way, only
-  // whether it is shown at all (already applied vs not) needs the
-  // vendor-build trailer normalized out of the comparison.
+  // query (see matchesBorrowedModuleBuild()'s comment): whether the fix is
+  // shown at all (already applied vs not) needs the vendor-build trailer
+  // normalized out of the comparison. searchAdvisoryRpm() then takes it off
+  // the fix it reports, too (borrowedModuleFix()).
   order: VersionOrder = compareRpmVersions,
 ): VulnerabilityResult {
   const adv = r.advisory;
@@ -1006,7 +1009,9 @@ async function searchAdvisoryRpm(
     : matchesRpmVersionRange;
   const order = moduleAware ? (a: string, b: string) => compareBorrowedModuleBuild(a, b, keepRebuild) : compareRpmVersions;
   const matchedRanged = version ? ranged.filter(r => matchFn(r, version)) : ranged;
-  return [...unconditional, ...matchedRanged].map(r => rpmRowToResult(r, approximate, version, order));
+  const results = [...unconditional, ...matchedRanged].map(r => rpmRowToResult(r, approximate, version, order));
+  if (!moduleAware || !version) return results;
+  return results.map(r => r.fixedVersion ? { ...r, fixedVersion: borrowedModuleFix(r.fixedVersion, version, keepRebuild) } : r);
 }
 
 /**
@@ -1178,7 +1183,8 @@ async function searchAllVulnerabilities(
       ? compareDpkgVersions
       : rpmVendor || (normalizedEcosystem && isRpmStyleOsvDistro(normalizedEcosystem)) ? compareRpmVersions
         : normalizedEcosystem === 'Go' ? compareGoOrEncoded : PLAIN_VERSION_ORDER;
-    all = dedup([...osvResults, ...nvdResults, ...advisoryResults, ...cnaResults], version, fixOrder, ADVISORY_FIX_ORDERS);
+    all = dedup([...osvResults, ...nvdResults, ...advisoryResults, ...cnaResults], version, fixOrder, ADVISORY_FIX_ORDERS,
+      isBorrowedRpmEcosystem(normalizedEcosystem) ? borrowedFixSourceRank : undefined);
     cacheSearchResults(cacheKey, all);
   }
 
