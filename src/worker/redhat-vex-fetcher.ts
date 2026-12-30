@@ -183,6 +183,11 @@ export function extractUnfixedComponents(
 const RHEL_STREAM_RE = /^[A-Za-z0-9_]+-(\d+)\.\d+(?:\.|$)/;
 // A binary or source RPM NEVRA: "bpftool-0:7.2.0-362.8.1.el9_3.x86_64".
 const NEVRA_RE = /^(.+)-(\d+):([^-]+)-([^-]+)\.([A-Za-z0-9_]+)$/;
+// A module build names its stream after the architecture ("...x86_64::mariadb:10.11").
+// NEVRA_RE takes the dot of such a stream for the one before the architecture, so
+// ".x86_64::mariadb:10" ends up in the release and has to be cut off. A stream
+// with no dot ("::container-tools:rhel8") does not match NEVRA_RE at all.
+const MODULE_SUFFIX_RE = /\.[A-Za-z0-9_]+::.*$/;
 
 /**
  * The newest fixed build, per (RHEL major, package), that this document's
@@ -257,7 +262,7 @@ function fixedBuilds(relationships: unknown, productStatus: unknown): Map<string
     if (!nevra) continue;
 
     const [, name, epoch, version, release] = nevra;
-    const evr = `${epoch}:${version}-${release}`;
+    const evr = `${epoch}:${version}-${release.replace(MODULE_SUFFIX_RE, '')}`;
     const key = `${majorMatch[1]}:${name}`;
     const builds = result.get(key);
     if (builds) builds.push(evr);
