@@ -1,3 +1,4 @@
+import { compareDpkgVersions } from './dpkg-version.js';
 import { compareRpmVersions } from './rpm-version.js';
 import { describe, it, expect } from 'vitest';
 import {
@@ -781,16 +782,22 @@ describe('matchesRpmStyleOsvVersion', () => {
     expect(compareOwnModuleBuild('1:1.0-1.module_el8.5.0+1+4a319788', '2:1.0-1.module_el8.6.0+2+4a319788')).toBeLessThan(0);
   });
 
-  it('uses compareRpmVersions, not compareDpkgVersions — the two disagree on "~"', () => {
-    // dpkg's verrevcmp special-cases "~" to sort before everything, so
-    // "1.0~rc1" < "1.0" there; this codebase's rpmvercmp has no such special
-    // case, so "~" is skipped like any other non-alphanumeric separator and
-    // "1.0~rc1" compares as "1.0" + digit "1" > "1.0". Substituting
-    // compareDpkgVersions() here by mistake would flip this row from
-    // "already fixed" to "still affected".
-    expect(matchesRpmStyleOsvVersion(
-      row({ introducedVersion: '0', fixedVersion: '1.0' }), '1.0~rc1',
-    )).toBe(false);
+  it('uses compareRpmVersions, not compareDpkgVersions: the two disagree on letters after a dot', () => {
+    // rpm orders a digit segment above a letter one ("1.0.1" > "1.0.a"); dpkg orders "." and
+    // letters by character, so it puts "1.0.a" above "1.0.1".
+    expect(compareRpmVersions('1.0.a', '1.0.1')).toBeLessThan(0);
+    expect(compareDpkgVersions('1.0.a', '1.0.1')).toBeGreaterThan(0);
+    expect(matchesRpmStyleOsvVersion(row({ introducedVersion: '0', fixedVersion: '1.0.1' }), '1.0.a')).toBe(true);
+  });
+
+  it('takes a release as past the fix in its own release candidate, and a candidate as below it', () => {
+    // Real AlmaLinux 8: .NET 11, whose first fixes shipped in release candidates.
+    const r = row({ introducedVersion: '0', fixedVersion: '11.0.0~rc.3.26522.148-0.12.el8_10' });
+    expect(matchesRpmStyleOsvVersion(r, '0:11.0.0-1.el8_10')).toBe(false);
+    expect(matchesRpmStyleOsvVersion(r, '0:11.0.0~rc.3.26522.148-0.12.el8_10')).toBe(false);
+    expect(matchesRpmStyleOsvVersion(r, '0:11.0.0~rc.2.26504.105-0.11.el8_10')).toBe(true);
+    // A candidate installed is still missing a fix made in the release.
+    expect(matchesRpmStyleOsvVersion(row({ introducedVersion: '0', fixedVersion: '11.0.0-1.el8_10' }), '11.0.0~rc.3.26522.148-0.12.el8_10')).toBe(true);
   });
 });
 

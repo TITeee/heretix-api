@@ -27,6 +27,18 @@ describe('rpmvercmp', () => {
   it('treats the longer string as greater when the other is exhausted', () => {
     expect(rpmvercmp('1.0.1', '1.0')).toBe(1);
   });
+
+  // From rpm's own test suite (tests/rpmvercmp.at).
+  it.each([
+    ['1.0~rc1', '1.0~rc1', 0], ['1.0~rc1', '1.0', -1], ['1.0~rc1', '1.0~rc2', -1],
+    ['1.0~rc1~git123', '1.0~rc1', -1], ['1.0^', '1.0', 1], ['1.0^git1', '1.0', 1],
+    ['1.0^git1', '1.0^git2', -1], ['1.0^git1', '1.01', -1], ['1.0^20160101', '1.0.1', -1],
+    ['1.0^20160101^git1', '1.0^20160102', -1], ['1.0~rc1^git1', '1.0~rc1', 1],
+    ['1.0^git1~pre', '1.0^git1', -1], ['a+', 'a_', 0], ['+a', '_a', 0], ['2_0', '2.0', 0],
+  ])('orders %s and %s as rpm does', (a, b, want) => {
+    expect(rpmvercmp(a, b)).toBe(want);
+    expect(rpmvercmp(b, a) + want).toBe(0);
+  });
 });
 
 describe('compareRpmVersions', () => {

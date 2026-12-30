@@ -1010,7 +1010,7 @@ export function matchesDpkgStyleVersion(
  * then a continuous introduced/fixed/lastAffected range), but for RPM-based
  * OSV ecosystems (AlmaLinux, Rocky Linux, Red Hat) -- uses compareRpmVersions()
  * (rpmvercmp) rather than compareDpkgVersions() (dpkg's verrevcmp), since the
- * two algorithms disagree on things like tilde handling and can't be
+ * two algorithms disagree on things like "+" and a missing revision and can't be
  * substituted for each other. Distinct from matchesRpmVersionRange() below,
  * which compares against AdvisoryAffectedProduct's versionStart/versionEnd
  * shape (a single exclusive upper bound), not OSV's three-field range.

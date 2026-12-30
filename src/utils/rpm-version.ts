@@ -6,6 +6,9 @@
  *   3. Letter segments compare lexicographically
  *   4. Digit segment > letter segment (type mismatch)
  *   5. Longer string wins when one is exhausted
+ *   6. "~" sorts before everything, the end of the string included, so a pre-release is older
+ *      than its release ("11.0.0~rc.3" < "11.0.0")
+ *   7. "^" sorts after the end of the string and before anything else ("1.0" < "1.0^git1" < "1.0.1")
  */
 export function rpmvercmp(a: string, b: string): number {
   if (a === b) return 0;
@@ -13,10 +16,27 @@ export function rpmvercmp(a: string, b: string): number {
   let i = 0;
   let j = 0;
 
-  while (i < a.length && j < b.length) {
-    // Skip non-alphanumeric characters
-    while (i < a.length && !isAlnum(a[i])) i++;
-    while (j < b.length && !isAlnum(b[j])) j++;
+  while (i < a.length || j < b.length) {
+    // Skip separators
+    while (i < a.length && !isAlnum(a[i]) && a[i] !== '~' && a[i] !== '^') i++;
+    while (j < b.length && !isAlnum(b[j]) && b[j] !== '~' && b[j] !== '^') j++;
+
+    if (a[i] === '~' || b[j] === '~') {
+      if (a[i] !== '~') return 1;
+      if (b[j] !== '~') return -1;
+      i++;
+      j++;
+      continue;
+    }
+    if (a[i] === '^' || b[j] === '^') {
+      if (i >= a.length) return -1;
+      if (j >= b.length) return 1;
+      if (a[i] !== '^') return 1;
+      if (b[j] !== '^') return -1;
+      i++;
+      j++;
+      continue;
+    }
 
     if (i >= a.length || j >= b.length) break;
 
