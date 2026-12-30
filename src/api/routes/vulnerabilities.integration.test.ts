@@ -512,6 +512,40 @@ describe('GET /api/v1/vulnerabilities/search', () => {
     expect(detail.json().osvVulnerabilities.map((v: { osvId: string }) => v.osvId).sort()).toEqual(['ALSA-2026:2001', 'ALSA-2026:2002']);
   });
 
+  it("gives an AlmaLinux or Rocky Linux module build a fix their repositories can offer", async () => {
+    const own = (id: string, cve: string, ecosystem: string, fixed: string) => importOSVData({
+      id, modified: '2026-01-01T00:00:00Z', summary: 'Important: container-tools:rhel8 security update', aliases: [], upstream: [cve],
+      affected: [{ package: { ecosystem, name: 'podman' }, ranges: [{ type: 'ECOSYSTEM', events: [{ introduced: '0' }, { fixed }] }] }],
+    });
+    const redHat = (id: string, cve: string, release: number) => importAdvisoryData({
+      externalId: id, cveId: cve, rawData: {},
+      affectedProducts: [{ vendor: 'red-hat-8', product: 'podman', versionEnd: `4:4.9.4-${release}.module+el8.10.0+25615+6af25571`, patchAvailable: true }],
+    }, 'red-hat');
+    await own('ALSA-2026:3001', 'CVE-2026-71001', 'AlmaLinux:8', '4:4.9.4-40.module_el8.10.0+4433+ea999944');
+    await own('RLSA-2026:3001', 'CVE-2026-71001', 'Rocky Linux:8', '4:4.9.4-40.module+el8.10.0+2100+ea999944');
+    await redHat('RHSA-2026:3001', 'CVE-2026-71001', 40);
+    // Only Red Hat's advisory names this one.
+    await redHat('RHSA-2026:3002', 'CVE-2026-71002', 41);
+
+    const fixes = async (version: string, ecosystem: string) => {
+      const { body } = await search(app, `package=podman&version=${encodeURIComponent(version)}&ecosystem=${encodeURIComponent(ecosystem)}`);
+      return Object.fromEntries(body.results.map((r: { externalId: string; fixedVersion: string | null }) => [r.externalId, r.fixedVersion]));
+    };
+    expect(await fixes('4:4.9.4-39.module_el8.10.0+4382+a1d09433', 'AlmaLinux:8')).toEqual({
+      'CVE-2026-71001': '4:4.9.4-40.module_el8.10.0+4433+ea999944',
+      'CVE-2026-71002': '4:4.9.4-41.module+el8.10.0',
+    });
+    expect(await fixes('4:4.9.4-39.module+el8.10.0+2000+a1d09433', 'Rocky Linux:8')).toEqual({
+      'CVE-2026-71001': '4:4.9.4-40.module+el8.10.0+2100+ea999944',
+      'CVE-2026-71002': '4:4.9.4-41.module+el8.10.0',
+    });
+    // The distribution's build of the fix clears it; Red Hat's own hosts keep Red Hat's number.
+    expect(await fixes('4:4.9.4-41.module_el8.10.0+4440+2cd220d6', 'AlmaLinux:8')).toEqual({});
+    expect(await fixes('4:4.9.4-40.module+el8.10.0+25615+6af25571', 'Red Hat:8')).toEqual({
+      'CVE-2026-71002': '4:4.9.4-41.module+el8.10.0+25615+6af25571',
+    });
+  });
+
   it('compares PAN rows in hotfix order, and every other vendor as before', async () => {
     // One PAN-OS maintenance-release range as parseCsaf() now writes it
     // (CVE-2025-0126's 10.2 line: 10.2.5 up to, not including, 10.2.9-h13).

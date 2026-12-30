@@ -112,6 +112,15 @@ function fixSourceRank(source: string): number {
   return 0;
 }
 
+/**
+ * fixSourceRank() for AlmaLinux and Rocky Linux: the distribution's own records, which come from
+ * OSV, before Red Hat's borrowed rows. Its own fix is the build its repositories offer; Red Hat's
+ * carries Red Hat's build number, which they never will.
+ */
+export function borrowedFixSourceRank(source: string): number {
+  return source === 'osv' ? -1 : fixSourceRank(source);
+}
+
 /** How many leading numbers two versions share ("9.4.5" and "9.4.6": 2). */
 function sharedLeadingNumbers(a: string, b: string): number {
   const nums = (v: string) => v.match(/^\d+(?:\.\d+)*/)?.[0].split('.') ?? [];
@@ -133,10 +142,11 @@ function pickFix(
   installed: string | undefined,
   order: VersionOrder | undefined,
   sourceOrders: ReadonlyMap<string, VersionOrder> | undefined,
+  sourceRank: (source: string) => number,
 ): string {
   let best = candidates[0];
   for (const c of candidates.slice(1)) {
-    const rank = fixSourceRank(c.source) - fixSourceRank(best.source);
+    const rank = sourceRank(c.source) - sourceRank(best.source);
     if (rank !== 0) { if (rank < 0) best = c; continue; }
     if (installed) {
       const line = sharedLeadingNumbers(c.fix, installed) - sharedLeadingNumbers(best.fix, installed);
@@ -151,13 +161,15 @@ function pickFix(
 /**
  * Deduplicate by master ID, merging sources and aliases. When more than one result names a
  * fixed version, pickFix() chooses it from all of them; `installed`, `order` and
- * `sourceOrders` let it prefer the installed version's release line and the nearest fix.
+ * `sourceOrders` let it prefer the installed version's release line and the nearest fix, and
+ * `sourceRank` says which source is trusted first.
  */
 export function dedup(
   items: VulnerabilityResult[],
   installed?: string,
   order?: VersionOrder,
   sourceOrders?: ReadonlyMap<string, VersionOrder>,
+  sourceRank: (source: string) => number = fixSourceRank,
 ): VulnerabilityResult[] {
   const seen = new Map<string, VulnerabilityResult>();
   const fixes = new Map<string, Array<{ fix: string; source: string }>>();
@@ -198,7 +210,7 @@ export function dedup(
     }
   }
   for (const [id, list] of fixes) {
-    seen.get(id)!.fixedVersion = pickFix(list, installed, order, sourceOrders);
+    seen.get(id)!.fixedVersion = pickFix(list, installed, order, sourceOrders, sourceRank);
   }
   return [...seen.values()];
 }
@@ -855,6 +867,38 @@ export function compareBorrowedModuleBuild(a: string, b: string, keepRebuild = f
 }
 
 /**
+ * The fixed version to report from a borrowed Red Hat row: a module build without Red Hat's own
+ * build number and hash ("4:4.9.4-40.module+el8.10.0+25615+6af25571" is "4:4.9.4-40.module+el8.10.0").
+ * AlmaLinux and Rocky Linux number their builds themselves, and lower, so a client that compares
+ * what their repositories offer with Red Hat's number never finds the fix there. Without it, the
+ * distribution's build of the same release sorts above the bound. When only the rebuild number
+ * after the hash (`keepRebuild`) puts the fix above the installed build, the fix is left whole:
+ * that number cannot stand without the rest.
+ */
+export function borrowedModuleFix(fix: string, installed: string, keepRebuild = false): string {
+  const bare = normalizeBorrowedModuleBuild(fix);
+  return keepRebuild && compareRpmVersions(bare, normalizeBorrowedModuleBuild(installed)) <= 0 ? fix : bare;
+}
+
+// What a module build was made from: version and release, the hash of the module's source, and the
+// rebuild number. The point release and the build counter are left out.
+const MODULE_BUILD_SOURCE = /^(?:0:)?(.+)\.module[_+]el\d+(?:\.\d+)*(?:\.[a-z])?\+\d+\+([0-9a-f]+)((?:\.\d+)*)(?:\.[a-z]+)?$/i;
+
+/**
+ * Orders two builds of AlmaLinux's or Rocky Linux's own, the installed one and one its advisory
+ * names: compareBorrowedModuleBuild(), except that two builds of the same version and release from
+ * the same module source are equal whatever point release each is tagged with. An advisory for a
+ * module lists every package of it, rebuilt or not: ALSA-2026:117816 fixes perl-HTTP-Date and also
+ * names perl-Mozilla-CA "20160104-7.module_el8.6.0+3221+ed912d05", which no repository offers,
+ * beside the installed "20160104-7.module_el8.5.0+2812+ed912d05".
+ */
+export function compareOwnModuleBuild(a: string, b: string): number {
+  const x = a.match(MODULE_BUILD_SOURCE), y = b.match(MODULE_BUILD_SOURCE);
+  if (x && y && x[1] === y[1] && x[2].toLowerCase() === y[2].toLowerCase() && x[3] === y[3]) return 0;
+  return compareBorrowedModuleBuild(a, b, true);
+}
+
+/**
  * Like matchesRpmVersionRange(), for a borrowed AlmaLinux/Rocky module-build
  * query: Red Hat republishes several parallel module streams under the same
  * package name in one point release (nodejs:14/16/18, ...), and only a row
@@ -987,8 +1031,8 @@ export function matchesRpmStyleOsvVersion(
   // AlmaLinux/Rocky module builds: the build counter and hash differ between builds of one
   // stream's contexts, so they are dropped before comparing, as for the borrowed Red Hat
   // rows (normalizeBorrowedModuleBuild()). The rebuild number is the vendor's own on both
-  // sides here, so it is kept.
-  const cmp = moduleAware ? (a: string, b: string) => compareBorrowedModuleBuild(a, b, true) : compareRpmVersions;
+  // sides here, so it is kept, and two builds of one source are equal (compareOwnModuleBuild()).
+  const cmp = moduleAware ? compareOwnModuleBuild : compareRpmVersions;
   if (row.introducedVersion && cmp(version, row.introducedVersion) < 0) return false;
   if (row.fixedVersion && cmp(version, row.fixedVersion) >= 0) return false;
   if (row.lastAffectedVersion && cmp(version, row.lastAffectedVersion) > 0) return false;
@@ -1049,7 +1093,7 @@ export function distroFixedIds<R extends { fixedVersion: string | null; vulnerab
   stream: InstalledModuleStream | null = null,
 ): Set<string> {
   const fixed = new Set<string>();
-  const cmp = moduleAware ? (a: string, b: string) => compareBorrowedModuleBuild(a, b, true) : compareRpmVersions;
+  const cmp = moduleAware ? compareOwnModuleBuild : compareRpmVersions;
   for (const r of rows) {
     if (!r.fixedVersion) continue;
     if (!rpmFixApplies(r.fixedVersion, version)) continue;
