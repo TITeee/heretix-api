@@ -352,6 +352,22 @@ describe('normalizeVexDoc', () => {
     expect(row.streamFixes).toEqual(['0:1.0.8-8.el9_2.2']);
   });
 
+  it('leaves the module stream named after the architecture out of the fix', () => {
+    // Real shape (CVE-2026-47023): a stream with a dot in its name, "mariadb:10.11".
+    const nevra = 'bzip2-libs-3:10.11.19-1.module+el9.9.0+25318+9e24b01e.x86_64::mariadb:10.11';
+    const doc = buildDoc({ fixed: [`AppStream-9.9.0.Z.MAIN:${nevra}`] }) as { product_tree: { relationships: unknown[] } };
+    doc.product_tree.relationships.push({
+      category: 'default_component_of',
+      full_product_name: { product_id: `AppStream-9.9.0.Z.MAIN:${nevra}` },
+      product_reference: nevra,
+      relates_to_product_reference: 'AppStream-9.9.0.Z.MAIN',
+    });
+
+    const [row] = normalizeVexDoc(doc)!.affectedProducts;
+    expect(row.versionEnd).toBe('3:10.11.19-1.module+el9.9.0+25318+9e24b01e');
+    expect(row).not.toHaveProperty('streamFixes');
+  });
+
   it('records no stream fixes for a row that has no fix at all', () => {
     expect(normalizeVexDoc(buildDoc())?.affectedProducts[0]).not.toHaveProperty('streamFixes');
   });
